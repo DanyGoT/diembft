@@ -159,6 +159,12 @@ service Client {
     option (gorums.quorumcall) = true;
   }
 
+  // Submit without the proof: a replica answers once the command has
+  // committed, and the client trusts f+1 answers.
+  rpc SubmitAck(Command) returns (google.protobuf.Empty) {
+    option (gorums.quorumcall) = true;
+  }
+
   // An empty round trip, the network floor under Submit.
   rpc Ping(google.protobuf.Empty) returns (google.protobuf.Empty) {
     option (gorums.quorumcall) = true;

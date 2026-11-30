@@ -1606,9 +1606,10 @@ const file_proto_diempb_diem_proto_rawDesc = "" +
 	"\x04Vote\x12\x0f.diempb.VoteMsg\x1a\x16.google.protobuf.Empty\"\x04\x90\xb5\x18\x01\x12;\n" +
 	"\aTimeout\x12\x12.diempb.TimeoutMsg\x1a\x16.google.protobuf.Empty\"\x04\x98\xb5\x18\x01\x126\n" +
 	"\fRequestBlock\x12\x11.diempb.BlockHash\x1a\r.diempb.Block\"\x04\xa0\xb5\x18\x01\x12=\n" +
-	"\x05Ready\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x04\xa0\xb5\x18\x012|\n" +
+	"\x05Ready\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x04\xa0\xb5\x18\x012\xb8\x01\n" +
 	"\x06Client\x124\n" +
-	"\x06Submit\x12\x0f.diempb.Command\x1a\x13.diempb.CommitProof\"\x04\xa0\xb5\x18\x01\x12<\n" +
+	"\x06Submit\x12\x0f.diempb.Command\x1a\x13.diempb.CommitProof\"\x04\xa0\xb5\x18\x01\x12:\n" +
+	"\tSubmitAck\x12\x0f.diempb.Command\x1a\x16.google.protobuf.Empty\"\x04\xa0\xb5\x18\x01\x12<\n" +
 	"\x04Ping\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x04\xa0\xb5\x18\x01B.Z'github.com/DanyGoT/diembft/proto/diempb\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
 var file_proto_diempb_diem_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
@@ -1658,16 +1659,18 @@ var file_proto_diempb_diem_proto_depIdxs = []int32{
 	10, // 25: diempb.Diem.RequestBlock:input_type -> diempb.BlockHash
 	14, // 26: diempb.Diem.Ready:input_type -> google.protobuf.Empty
 	12, // 27: diempb.Client.Submit:input_type -> diempb.Command
-	14, // 28: diempb.Client.Ping:input_type -> google.protobuf.Empty
-	14, // 29: diempb.Diem.Proposal:output_type -> google.protobuf.Empty
-	14, // 30: diempb.Diem.Vote:output_type -> google.protobuf.Empty
-	14, // 31: diempb.Diem.Timeout:output_type -> google.protobuf.Empty
-	6,  // 32: diempb.Diem.RequestBlock:output_type -> diempb.Block
-	14, // 33: diempb.Diem.Ready:output_type -> google.protobuf.Empty
-	13, // 34: diempb.Client.Submit:output_type -> diempb.CommitProof
-	14, // 35: diempb.Client.Ping:output_type -> google.protobuf.Empty
-	29, // [29:36] is the sub-list for method output_type
-	22, // [22:29] is the sub-list for method input_type
+	12, // 28: diempb.Client.SubmitAck:input_type -> diempb.Command
+	14, // 29: diempb.Client.Ping:input_type -> google.protobuf.Empty
+	14, // 30: diempb.Diem.Proposal:output_type -> google.protobuf.Empty
+	14, // 31: diempb.Diem.Vote:output_type -> google.protobuf.Empty
+	14, // 32: diempb.Diem.Timeout:output_type -> google.protobuf.Empty
+	6,  // 33: diempb.Diem.RequestBlock:output_type -> diempb.Block
+	14, // 34: diempb.Diem.Ready:output_type -> google.protobuf.Empty
+	13, // 35: diempb.Client.Submit:output_type -> diempb.CommitProof
+	14, // 36: diempb.Client.SubmitAck:output_type -> google.protobuf.Empty
+	14, // 37: diempb.Client.Ping:output_type -> google.protobuf.Empty
+	30, // [30:38] is the sub-list for method output_type
+	22, // [22:30] is the sub-list for method input_type
 	22, // [22:22] is the sub-list for extension type_name
 	22, // [22:22] is the sub-list for extension extendee
 	0,  // [0:22] is the sub-list for field type_name

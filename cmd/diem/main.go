@@ -18,9 +18,10 @@
 // to every replica, waits for the first reply that proves the command
 // committed, and checks it; an op is then a command timed until its proof
 // checked out, and one past -call-timeout (10s if unset) a failed op. With
-// -ping an op is an empty call to every replica, answered at the first reply:
-// the network's share of that latency. Run the replicas with -workers 0 to
-// measure only these clients.
+// -ack a client checks no proof and waits for f+1 replicas to answer instead.
+// With -ping an op is an empty call to every replica, answered at the first
+// reply: the network's share of that latency. Run the replicas with -workers 0
+// to measure only these clients.
 //
 // -fault-kill-after crashes replica -fault-replica that long after its first
 // round, the point -time also counts from, so the wait for peers is not in it.
@@ -69,6 +70,7 @@ type options struct {
 	faultReplica   int
 	state          string
 	client, ping   bool
+	ack            bool
 }
 
 // newOptions registers the standard benchkit flags and diem's own on fs.
@@ -85,6 +87,7 @@ func newOptions(fs *flag.FlagSet) *options {
 	fs.StringVar(&o.state, "state", "", "file that keeps this replica's safety counters across restarts; without it a restarted replica can vote twice in a round; not with -local")
 	fs.BoolVar(&o.client, "client", false, "run -workers network clients against the replicas in -remotes instead of a replica")
 	fs.BoolVar(&o.ping, "ping", false, "with -client, time empty calls instead of commands")
+	fs.BoolVar(&o.ack, "ack", false, "with -client, wait for f+1 replicas to answer instead of checking a commit proof")
 	fs.IntVar(&o.faultReplica, "fault-replica", 1, "the replica -fault-kill-after stops, counted from its first round as -time is; every node gets the same sweep -extra-args, so only this one exits")
 	return o
 }

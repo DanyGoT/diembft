@@ -101,9 +101,9 @@ func (h *handler) Ready(ctx gorums.ServerContext, _ *emptypb.Empty) (*emptypb.Em
 	}
 }
 
-// clientHandler answers clients. Submit releases its stream at once, so the
-// commands that one client connection carries wait for their commits side by
-// side, not one after another.
+// clientHandler answers clients. Submit and SubmitAck release their stream at
+// once, so the commands that one client connection carries wait for their
+// commits side by side, not one after another.
 type clientHandler struct {
 	submit func(context.Context, *diempb.Command) (*diempb.CommitProof, error)
 }
@@ -113,6 +113,14 @@ var _ diempb.ClientServer = clientHandler{}
 func (h clientHandler) Submit(ctx gorums.ServerContext, in *diempb.Command) (*diempb.CommitProof, error) {
 	ctx.Release()
 	return h.submit(ctx, in)
+}
+
+func (h clientHandler) SubmitAck(ctx gorums.ServerContext, in *diempb.Command) (*emptypb.Empty, error) {
+	ctx.Release()
+	if _, err := h.submit(ctx, in); err != nil {
+		return nil, err
+	}
+	return &emptypb.Empty{}, nil
 }
 
 func (clientHandler) Ping(gorums.ServerContext, *emptypb.Empty) (*emptypb.Empty, error) {

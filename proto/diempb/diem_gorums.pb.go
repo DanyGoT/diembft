@@ -141,6 +141,10 @@ type ClientClient interface {
 	//	resp, err := client.Submit(ctx, in).Majority()
 	Submit(ctx context.Context, in *Command) *gorums.Call[*Command, *CommitProof]
 
+	// Submit without the proof: a replica answers once the command has
+	// committed, and the client trusts f+1 answers.
+	SubmitAck(ctx context.Context, in *Command) *gorums.Call[*Command, *emptypb.Empty]
+
 	// An empty round trip, the network floor under Submit.
 	Ping(ctx context.Context, in *emptypb.Empty) *gorums.Call[*emptypb.Empty, *emptypb.Empty]
 }
@@ -179,6 +183,10 @@ func (c clientClient) Submit(ctx context.Context, in *Command) *gorums.Call[*Com
 	return gorumsimpl.QuorumCall[*Command, *CommitProof](ctx, c.config, in, "diempb.Client.Submit")
 }
 
+func (c clientClient) SubmitAck(ctx context.Context, in *Command) *gorums.Call[*Command, *emptypb.Empty] {
+	return gorumsimpl.QuorumCall[*Command, *emptypb.Empty](ctx, c.config, in, "diempb.Client.SubmitAck")
+}
+
 func (c clientClient) Ping(ctx context.Context, in *emptypb.Empty) *gorums.Call[*emptypb.Empty, *emptypb.Empty] {
 	return gorumsimpl.QuorumCall[*emptypb.Empty, *emptypb.Empty](ctx, c.config, in, "diempb.Client.Ping")
 }
@@ -202,6 +210,7 @@ type DiemServer interface {
 // reply whose proof checks out, so it trusts no single replica.
 type ClientServer interface {
 	Submit(gorums.ServerContext, *Command) (*CommitProof, error)
+	SubmitAck(gorums.ServerContext, *Command) (*emptypb.Empty, error)
 	Ping(gorums.ServerContext, *emptypb.Empty) (*emptypb.Empty, error)
 }
 
@@ -245,6 +254,15 @@ func RegisterClientServer(srv *gorums.Server, impl ClientServer) {
 	srv.RegisterHandler("diempb.Client.Submit", func(ctx gorums.ServerContext, in *gorums.Message, send func(proto.Message)) error {
 		req := gorums.AsProto[*Command](in)
 		resp, err := impl.Submit(ctx, req)
+		if err != nil {
+			return err
+		}
+		send(resp)
+		return nil
+	})
+	srv.RegisterHandler("diempb.Client.SubmitAck", func(ctx gorums.ServerContext, in *gorums.Message, send func(proto.Message)) error {
+		req := gorums.AsProto[*Command](in)
+		resp, err := impl.SubmitAck(ctx, req)
 		if err != nil {
 			return err
 		}

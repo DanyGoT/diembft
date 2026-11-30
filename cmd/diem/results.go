@@ -96,6 +96,8 @@ func (o *options) benchmark() string {
 	switch {
 	case o.client && o.ping:
 		return "diem-ping"
+	case o.client && o.ack:
+		return "diem-ack"
 	case o.client:
 		return "diem-client"
 	}
