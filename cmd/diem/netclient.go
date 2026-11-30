@@ -99,7 +99,11 @@ func (o *options) netClient(ctx context.Context, c *diemnet.Client, m *benchkit.
 			err = c.Ping(cctx)
 		} else {
 			cmd := diempb.Command_builder{Client: id, Seq: seq, Payload: make([]byte, o.std.Payload)}.Build()
-			_, err = c.Submit(cctx, cmd)
+			if o.ack {
+				err = c.SubmitAck(cctx, cmd)
+			} else {
+				_, err = c.Submit(cctx, cmd)
+			}
 		}
 		cancel()
 		switch {

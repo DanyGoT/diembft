@@ -316,10 +316,10 @@ func TestSubmitCommitsOnEveryReplica(t *testing.T) {
 
 // TestNetworkClientGetsAProof: a client submits to every replica over Gorums
 // and gets back a proof, which it checks, that its command committed in its
-// owner's block. No other replica proposes it, so every log carries each
-// command once.
+// owner's block; its last command waits for f+1 answers instead. No other
+// replica proposes a command, so every log carries each command once.
 func TestNetworkClientGetsAProof(t *testing.T) {
-	const n, cmds = 4, 3
+	const n, cmds = 4, 4
 	const client, owner = 6, 3 // the third of the sorted validators, 6 mod 4
 	var keys map[uint32]*ecdsa.PublicKey
 	reps, run := cluster(t, n, testRound, func(cfg *Config) { keys = cfg.Keys })
@@ -339,6 +339,14 @@ func TestNetworkClientGetsAProof(t *testing.T) {
 	t.Cleanup(c.Close)
 	for seq := uint64(1); seq <= cmds; seq++ {
 		sctx, scancel := context.WithTimeout(ctx, 10*time.Second)
+		if seq == cmds {
+			err := c.SubmitAck(sctx, command(client, seq))
+			scancel()
+			if err != nil {
+				t.Fatalf("SubmitAck %d: %v", seq, err)
+			}
+			continue
+		}
 		proof, err := c.Submit(sctx, command(client, seq))
 		scancel()
 		if err != nil {

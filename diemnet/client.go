@@ -15,11 +15,12 @@ import (
 var errNoProof = errors.New("diemnet: no replica returned a valid commit proof")
 
 // Client submits commands to every replica and trusts none of them: it takes
-// the first proof of commit that its Verifier accepts.
+// the first proof of commit that its Verifier accepts, or f+1 answers.
 type Client struct {
 	client diempb.ClientClient
 	close  func()
 	ver    *diem.Verifier
+	acks   int // f+1
 }
 
 // Dial connects to the replicas in peers. With tlsConfig, every replica must
@@ -31,7 +32,7 @@ func Dial(peers map[uint32]string, tlsConfig *tls.Config, ver *diem.Verifier, op
 	if err != nil {
 		return nil, err
 	}
-	return &Client{client: diempb.NewClientClient(cfg), close: closeFn, ver: ver}, nil
+	return &Client{client: diempb.NewClientClient(cfg), close: closeFn, ver: ver, acks: diem.Faulty(len(peers)) + 1}, nil
 }
 
 // Submit sends cmd to every replica and returns the first reply that proves
@@ -48,6 +49,14 @@ func (c *Client) Submit(ctx context.Context, cmd *diempb.Command) (*diempb.Commi
 		return nil, err
 	}
 	return nil, errNoProof
+}
+
+// SubmitAck sends cmd to every replica and returns once f+1 of them answer
+// that it committed, so at least one honest replica vouches for it. With TLS,
+// each answer comes from the replica its certificate names.
+func (c *Client) SubmitAck(ctx context.Context, cmd *diempb.Command) error {
+	_, err := c.client.SubmitAck(ctx, cmd).Threshold(c.acks)
+	return err
 }
 
 // Ping is an empty call to every replica that returns at the first reply, as
