@@ -54,25 +54,33 @@ pacemaker.
   =HighCommitQC= is optional on the wire. The paper's
   =Pacemaker.advance_round(qc.vote_info.round)= is =AdvanceRoundQC(qc)= here —
   see *Where the paper is self-contradictory*, item 1. And the middle step,
-  =LeaderElection.update_leaders=, is gone: leader election is round-robin only
-  (3.7), so there is nothing to update.
+  =LeaderElection.update_leaders=, is gone: leader election keeps no state and
+  reads the ledger when asked (3.7).
 
 ** process_proposal_msg(P)
 
 Advance on all three certificates the proposal carries, then check that the
 block's round is the current round and that its sender and author both lead it,
-then speculate and insert, then vote.
+then speculate and insert, then vote. The round check comes first, then the
+leader check.
 
 - Implemented :: =core.go:OnProposal=; the vote goes out to
   =LeaderElection.GetLeader(round+1)=, unicast, as the paper specifies.
-- Differs :: no protocol difference. What changed is *where* authentication
+- Differs :: in two ways. One is *where* authentication
   happens: signatures, quorum sizes, certificate well-formedness and signer
   order are checked at the edge (=diemnet/server.go:VerifyInterceptor=,
   =verify.go:VerifyProposal=) before the message reaches the core. The three checks
   that remain here are the paper's own. The round check needs the round this
-  replica is in, which is protocol state. The sender and author checks need
-  only the block's round (=leader.go:GetLeader=), so they could move to the
-  edge; they stay next to the round check, where the paper puts them.
+  replica is in, which is protocol state. The sender and author checks
+  read this replica's ledger under reputation (=leader.go:GetLeader=), so they
+  stay in the core next to the round check, where the paper puts them.
+  The other: a proposal for the current round from a replica this one does not
+  take for the leader is counted (=core.go:State=, =WrongLeader=) and
+  =core.go:fetchBelow= requests its missing certified parent, where the paper
+  drops it whole. Under reputation a replica whose ledger lags elects from stale
+  history and can take the real leader for a wrong one. Those proposals are its
+  only sign of the gap, and without the fetch it would never catch up and agree
+  again. The block is not inserted and no vote is cast.
 
 ** process_timeout_msg(M)
 
@@ -162,11 +170,14 @@ below it.
 
 A committed block by id, which the paper's =LeaderElection= walks back over.
 Here it answers a peer fetching a block it missed (=core.go:Block=).
+=LeaderElection= walks back with =ledger.go:committedBack= instead, which yields
+the committed blocks at or below a round, newest first.
 
 - Implemented :: =ledger.go:CommittedBlock=.
 - Faithful :: no deviation, except that the answer is bounded by =History=
   (=ledger.go:History=, default =defaultHistory=) rather than being a permanent
-  store.
+  store. =History= also bounds the reputation walk, and =core.go:New= panics when
+  it is shorter than =reputationLag= plus =reputationWindow= with =Reputation= on.
 
 * 3.3 Block-tree
 
@@ -472,38 +483,55 @@ The only procedure the paper declares in this module, with no body.
 
 ** get_leader(round)
 
-The reputation-elected leader when one was elected for the round, otherwise
-round-robin with two rounds per leader:
+Round-robin with two rounds per leader, which is the default:
 
 #+begin_example
 validators[(round / 2) mod |validators|]
 #+end_example
 
-- Implemented :: =leader.go:GetLeader=, round-robin only.
-- Differs :: there is no reputation path. =update_leaders= elects a reputation
-  leader for round r+2 only when the QC for round r arrives while the replica
-  is in round r+1. Whether it does depends on message order, so a replica that
-  sees the QC late falls back to round-robin while the others do not, and the
-  round can time out. Here every replica derives the leader from the round alone.
-  =validators= is sorted at construction (=leader.go:NewLeaderElection=) so
-  every replica indexes the same rotation.
+With =Config.Reputation= the leader of a pair of rounds, pair = round / 2, is
+elected from committed history. If that elects no one it is the round-robin
+leader.
+
+- Implemented :: =leader.go:GetLeader=, with =leader.go:reputationLeader=
+  for the reputation path.
+- Differs :: =update_leaders= elects a reputation leader for round r+2 only
+  when the QC for round r arrives while the replica is in round r+1, and
+  =get_leader= falls back to round-robin otherwise. Whether it does depends on
+  message order, so replicas disagree on the leader and the round can time out.
+  Here the leader is a function of the pair and of the committed chain up to
+  round 2p - =reputationLag= (4), as Aptos's =LeaderReputation= does. The voters
+  of round 2p-1 have committed only up to 2p-3 on the happy path, so 3 is the
+  least lag at which they agree with the leader they send their votes to. Of that
+  chain the last =reputationWindow= (10) committed blocks are read. The active
+  set is the signers of their QCs and the excluded set the first =exclude=
+  (= f) distinct authors among them, newest first. The leader is
+  =candidates[sha256(p) mod |candidates|]=, the candidates being active and not
+  excluded, in validator order. =validators= is sorted at construction
+  (=leader.go:NewLeaderElection=) so every replica indexes the same rotation.
+  Replicas that have committed that far agree. One whose ledger lags uses what
+  it has and can disagree until it catches up. A replica restarted with an empty
+  ledger is the extreme case: it elects round-robin until it has committed that
+  far again.
 
 ** update_leaders(qc), elect_reputation_leader(qc)
 
-Not implemented; see *Procedures with no counterpart*.
+Not implemented as procedures. =leader.go:reputationLeader= is
+=elect_reputation_leader= anchored at the committed chain instead of at a QC,
+and there is no =update_leaders=. The paper walks on past the window until it
+has =exclude_size= authors. This stops at the window, so the walk stays inside
+the ledger's =History=. The paper puts =exclude_size= between f and 2f and
+falls back to round-robin whenever a replica elects no one. Here =exclude= is
+f, and nothing falls back while commits stall (see =INVARIANTS.org=).
 
 * Procedures with no counterpart
 
-- =update_leaders(qc)= and =elect_reputation_leader(qc)= (3.7) :: the
-  reputation scheme. It walks back over committed blocks, collects the signers
-  of the last =window_size= certificates and the authors of the last
-  =exclude_size= blocks, and picks from the difference. Left out because its
-  trigger depends on message order (see =get_leader=). Without it, a crashed
-  replica costs three rounds in every rotation: its own two, and the one
-  before, whose votes go to it. The crash bounds of Cor 2 and Property 5 do
-  not hold (=INVARIANTS.org=). The implementation,
-  with the termination guards the paper's loop lacks, is on the branch
-  =archive/reputation-leader=.
+- =update_leaders(qc)= (3.7) :: its trigger depends on message order (see
+  =get_leader=), so it is gone. =leader.go:reputationLeader= elects from the
+  committed chain when asked. Under the default round-robin a crashed replica
+  costs three rounds in every rotation: its own two, and the one before, whose
+  votes go to it. The crash bounds of Cor 2 and Property 5 are not claimed
+  either way (=INVARIANTS.org=).
 
 Two more are implemented but not as procedures, noted so nobody hunts for them:
 =get_round_timer= is a type held as a field rather than a method (=pacemaker.go:RoundTimer=),
@@ -542,6 +570,8 @@ Section 3 is a protocol, not a program. These are what it takes to run one.
 - The missing-ancestor counter :: =safety.go:declinedMissingAncestor= and its
   accessor =DeclinedMissingAncestor=, incremented in =MakeVote= and surfaced
   through =core.go:State=, whose =DeclinedMissingAncestor= field copies it.
+  =State= also carries =WrongLeader= and =TCRounds=, the latter counting rounds
+  entered on a TC (=core.go:advanceRoundTC=).
   It counts the votes a replica declines before block sync fills a gap. It is
   the number the report should quote about the gap, rather than an argument
   about whether section 3 is livelocked in principle.
@@ -643,4 +673,5 @@ the protocol; all of it is the kind of thing that costs a reader time.
   message around it, although the procedure is declared as returning nil on
   refusal. Guarded in =pacemaker.go:LocalTimeoutRound=.
 - =reputation_leaders= is written to and never read down or pruned, so it grows
-  for the lifetime of the replica. Moot here: 3.7 is round-robin only.
+  for the lifetime of the replica. Moot here: there is no such map, and the
+  election reads a bounded window of the ledger.
