@@ -412,12 +412,13 @@ func TestNetworkClientOutlivesACrashedReplica(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	crashCtx, crash := context.WithCancel(ctx)
+	down := make(chan struct{})
 	for _, r := range reps {
-		rctx := ctx
 		if r.ID() == crashed {
-			rctx = crashCtx
+			wg.Go(func() { _ = r.Run(crashCtx); close(down) })
+			continue
 		}
-		wg.Go(func() { _ = r.Run(rctx) })
+		wg.Go(func() { _ = r.Run(ctx) })
 	}
 
 	addrs := make(map[uint32]string, n)
@@ -431,6 +432,7 @@ func TestNetworkClientOutlivesACrashedReplica(t *testing.T) {
 	}
 	t.Cleanup(c.Close)
 	crash()
+	<-down
 	for seq := uint64(1); seq <= cmds; seq++ {
 		sctx, scancel := context.WithTimeout(ctx, 5*time.Second)
 		_, err := c.Submit(sctx, command(client, seq))
