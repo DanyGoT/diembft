@@ -15,6 +15,7 @@ type recordNet struct {
 	votes     []*diempb.VoteMsg
 	voteTo    []uint32
 	timeouts  []*diempb.TimeoutMsg
+	requests  [][]byte
 }
 
 func (n *recordNet) Proposal(p *diempb.ProposalMsg) { n.proposals = append(n.proposals, p) }
@@ -23,7 +24,7 @@ func (n *recordNet) Vote(v *diempb.VoteMsg, to uint32) {
 	n.voteTo = append(n.voteTo, to)
 }
 func (n *recordNet) Timeout(m *diempb.TimeoutMsg) { n.timeouts = append(n.timeouts, m) }
-func (n *recordNet) RequestBlock([]byte)          {}
+func (n *recordNet) RequestBlock(id []byte)       { n.requests = append(n.requests, id) }
 
 var _ Transport = (*recordNet)(nil)
 

@@ -200,8 +200,12 @@ func (c *Core) OnProposal(p *diempb.ProposalMsg) {
 	c.pacemaker.AdvanceRoundTC(p.GetLastRoundTc())
 
 	round := c.pacemaker.CurrentRound()
+	if block.GetRound() != round {
+		return
+	}
 	leader := c.leaders.GetLeader(round)
-	if block.GetRound() != round || p.GetSender() != leader || block.GetAuthor() != leader {
+	if p.GetSender() != leader || block.GetAuthor() != leader {
+		c.fetchBelow(block)
 		return
 	}
 
@@ -224,6 +228,21 @@ func (c *Core) OnProposal(p *diempb.ProposalMsg) {
 func (c *Core) insert(b *diempb.Block) {
 	c.tree.ExecuteAndInsert(b)
 	if id := c.ledger.Missing(b.GetId()); id != nil {
+		c.net.RequestBlock(id)
+	}
+}
+
+// fetchBelow asks for the oldest block missing below b, without inserting b.
+// DiemBFT v4 3.1 process_proposal_msg drops a proposal from a replica that
+// does not lead the round, and its block with it. Under reputation a replica
+// whose ledger lags elects from stale history and can take the real leader
+// for a wrong one. Those proposals are then its only sign of the gap, and
+// without the fetch it would never catch up and agree again.
+func (c *Core) fetchBelow(b *diempb.Block) {
+	parent := b.ParentID()
+	if !c.ledger.Known(parent) {
+		c.net.RequestBlock(parent)
+	} else if id := c.ledger.Missing(parent); id != nil {
 		c.net.RequestBlock(id)
 	}
 }
