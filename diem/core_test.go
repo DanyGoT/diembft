@@ -143,6 +143,9 @@ func TestCoreFetchesBelowAWrongLeadersProposal(t *testing.T) {
 	if len(f.net.requests) != 1 || !bytes.Equal(f.net.requests[0], parent) {
 		t.Fatalf("requested %x, want the missing parent %x", f.net.requests, parent)
 	}
+	if got := f.core.State().WrongLeader; got != 1 {
+		t.Errorf("WrongLeader = %d, want 1", got)
+	}
 }
 
 // voteFor builds replica from's honest vote for b, by running a real Safety

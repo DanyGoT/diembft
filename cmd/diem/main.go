@@ -68,6 +68,7 @@ type options struct {
 	sendBuffer     uint
 	recvBuffer     uint
 	faultReplica   int
+	reputation     bool
 	state          string
 	client, ping   bool
 	ack            bool
@@ -88,6 +89,7 @@ func newOptions(fs *flag.FlagSet) *options {
 	fs.BoolVar(&o.client, "client", false, "run -workers network clients against the replicas in -remotes instead of a replica")
 	fs.BoolVar(&o.ping, "ping", false, "with -client, time empty calls instead of commands")
 	fs.BoolVar(&o.ack, "ack", false, "with -client, wait for f+1 replicas to answer instead of checking a commit proof")
+	fs.BoolVar(&o.reputation, "reputation", false, "elect leaders by reputation from committed history instead of round-robin")
 	fs.IntVar(&o.faultReplica, "fault-replica", 1, "the replica -fault-kill-after stops, counted from its first round as -time is; every node gets the same sweep -extra-args, so only this one exits")
 	return o
 }
@@ -213,6 +215,7 @@ func (o *options) localCluster(n int) ([]*replica.Replica, func(), error) {
 			ID: id, Key: privs[id], Keys: pubs,
 			Batch:        o.batch,
 			RoundTimeout: o.viewDuration,
+			Reputation:   o.reputation,
 			Measure:      o.std.Options(),
 			Server:       srvs[i],
 			Rejected:     rejected,
@@ -288,6 +291,7 @@ func (o *options) runOne() error {
 		Key: priv, Keys: pubs,
 		Batch:         o.batch,
 		RoundTimeout:  o.viewDuration,
+		Reputation:    o.reputation,
 		Measure:       o.std.Options(),
 		DialOptions:   o.dialOptions(),
 		ServerOptions: o.serverOptions(),

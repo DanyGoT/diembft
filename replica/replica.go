@@ -62,6 +62,10 @@ type Config struct {
 	// bounds the run; 0 runs until ctx is done.
 	Measure benchkit.Options
 
+	// Reputation elects leaders by reputation (DiemBFT v4 3.7) instead of
+	// round-robin.
+	Reputation bool
+
 	// StateFile, if set, keeps the safety counters across restarts: New loads
 	// them from it, and every vote or timeout that raises them saves them there
 	// first. Empty keeps them in memory, and a restarted replica can then vote
@@ -174,6 +178,7 @@ func New(cfg Config) (*Replica, error) {
 
 		SafetyState: state,
 		SafetyStore: store,
+		Reputation:  cfg.Reputation,
 	})
 	return r, nil
 }
@@ -368,12 +373,9 @@ func (r *Replica) Commands() uint64 {
 // Counters is what the transport had to discard.
 func (r *Replica) Counters() diemnet.Counters { return r.net.Counters() }
 
-// DeclinedMissingAncestor is how many votes this replica withheld because it
-// had not yet seen a block's ancestry. Until it has fetched the missing block,
-// a replica that loses one proposal cannot vote on its descendants either; this
-// is the number that says what that costs.
-func (r *Replica) DeclinedMissingAncestor() uint64 {
+// State is the core's progress and counters (diem.State).
+func (r *Replica) State() diem.State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.core.State().DeclinedMissingAncestor
+	return r.core.State()
 }

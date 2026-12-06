@@ -647,3 +647,49 @@ func TestLostProposalThenCrash(t *testing.T) {
 	s.checkAgreement()
 	s.checkChained()
 }
+
+// TestReputationStopsElectingACrashedReplica crashes replica 1 in round 40.
+// Round-robin keeps electing it for two rounds in every eight, and those end on
+// a TC. Reputation drops it once its votes have left the window, so from round
+// 80 on no round should need one.
+func TestReputationStopsElectingACrashedReplica(t *testing.T) {
+	const crashRound, steadyRound = 40, 80
+	for _, reputation := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reputation=%v", reputation), func(t *testing.T) {
+			s := newSimElecting(t, 4, reputation)
+			var before *State
+			s.tamper = func(to uint32, m any) []any {
+				if p, ok := m.(*diempb.ProposalMsg); ok {
+					r := p.GetBlock().GetRound()
+					if r >= crashRound && !s.down[1] {
+						s.crash(1)
+					}
+					if r >= steadyRound && before == nil {
+						st := s.cores[2].State()
+						before = &st
+					}
+				}
+				return []any{m}
+			}
+			s.run(4000)
+
+			if before == nil {
+				t.Fatalf("never reached round %d", steadyRound)
+			}
+			after := s.cores[2].State()
+			tcs, rounds := after.TCRounds-before.TCRounds, after.Round-before.Round
+			t.Logf("from round %d: %d rounds, %d of them entered on a TC", before.Round, rounds, tcs)
+			if rounds < 40 {
+				t.Fatalf("advanced %d rounds after round %d, want at least 40", rounds, before.Round)
+			}
+			if reputation && tcs != 0 {
+				t.Errorf("%d rounds entered on a TC, want none: the crashed replica is still elected", tcs)
+			}
+			if !reputation && tcs == 0 {
+				t.Error("no round entered on a TC, but round-robin elects the crashed replica")
+			}
+			s.checkAgreement()
+			s.checkChained()
+		})
+	}
+}
