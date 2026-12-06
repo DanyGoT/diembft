@@ -25,6 +25,9 @@ type Core struct {
 	pacemaker *Pacemaker
 	leaders   *LeaderElection
 
+	wrongLeader uint64
+	tcRounds    uint64
+
 	running bool
 }
 
@@ -70,6 +73,13 @@ type State struct {
 	// which this replica lost a vote to a gap in its own chain before block
 	// sync filled it.
 	DeclinedMissingAncestor uint64
+
+	// WrongLeader counts proposals for the current round from a replica this
+	// one does not take for its leader. Under round-robin only a faulty sender
+	// raises it; under reputation, also a disagreement on the leader.
+	WrongLeader uint64
+	// TCRounds counts the rounds this replica entered on a TC, not a QC.
+	TCRounds uint64
 }
 
 // New wires the modules together. The dependency order is the paper's: the
@@ -146,6 +156,8 @@ func (c *Core) State() State {
 		HighQCRound: c.tree.HighQC().Round(),
 
 		DeclinedMissingAncestor: c.safety.DeclinedMissingAncestor(),
+		WrongLeader:             c.wrongLeader,
+		TCRounds:                c.tcRounds,
 	}
 }
 
@@ -177,8 +189,8 @@ func (c *Core) OnBlock(b *diempb.Block) {
 
 // processCertificateQC is the paper's process_certificate_qc. It reports
 // whether the round moved. DiemBFT v4 3.1 process_certificate_qc calls
-// LeaderElection.update_leaders between the two steps; round-robin has
-// nothing to update.
+// LeaderElection.update_leaders between the two steps. Here leader election
+// keeps no state of its own and reads the ledger when asked (leader.go).
 func (c *Core) processCertificateQC(qc *diempb.QuorumCert) bool {
 	if qc == nil {
 		return false
@@ -197,7 +209,7 @@ func (c *Core) OnProposal(p *diempb.ProposalMsg) {
 	block := p.GetBlock()
 	c.processCertificateQC(block.GetQc())
 	c.processCertificateQC(p.GetHighCommitQc())
-	c.pacemaker.AdvanceRoundTC(p.GetLastRoundTc())
+	c.advanceRoundTC(p.GetLastRoundTc())
 
 	round := c.pacemaker.CurrentRound()
 	if block.GetRound() != round {
@@ -205,6 +217,7 @@ func (c *Core) OnProposal(p *diempb.ProposalMsg) {
 	}
 	leader := c.leaders.GetLeader(round)
 	if p.GetSender() != leader || block.GetAuthor() != leader {
+		c.wrongLeader++
 		c.fetchBelow(block)
 		return
 	}
@@ -254,14 +267,21 @@ func (c *Core) OnTimeout(m *diempb.TimeoutMsg) {
 	}
 	c.processCertificateQC(m.GetTmoInfo().GetHighQc())
 	c.processCertificateQC(m.GetHighCommitQc())
-	c.pacemaker.AdvanceRoundTC(m.GetLastRoundTc())
+	c.advanceRoundTC(m.GetLastRoundTc())
 
 	tc := c.pacemaker.ProcessRemoteTimeout(m)
 	if tc == nil {
 		return
 	}
-	c.pacemaker.AdvanceRoundTC(tc)
+	c.advanceRoundTC(tc)
 	c.processNewRoundEvent(tc)
+}
+
+// advanceRoundTC is the Pacemaker's advance_round_tc, counted in TCRounds.
+func (c *Core) advanceRoundTC(tc *diempb.TimeoutCert) {
+	if c.pacemaker.AdvanceRoundTC(tc) {
+		c.tcRounds++
+	}
 }
 
 // OnVote is the paper's process_vote_msg.
