@@ -76,11 +76,11 @@ leader check.
   stay in the core next to the round check, where the paper puts them.
   The other: a proposal for the current round from a replica this one does not
   take for the leader is counted (=core.go:State=, =WrongLeader=) and
-  =core.go:fetchBelow= requests its missing certified parent, where the paper
-  drops it whole. Under reputation a replica whose ledger lags elects from stale
-  history and can take the real leader for a wrong one. Those proposals are its
-  only sign of the gap, and without the fetch it would never catch up and agree
-  again. The block is not inserted and no vote is cast.
+  =core.go:fetchCertified= requests its certified parent, or the oldest block
+  missing below it, where the paper drops it whole. Under reputation a replica
+  whose ledger lags elects from stale history and can take the real leader for
+  a wrong one, and without the fetch it would never catch up and agree again.
+  The block is not inserted and no vote is cast.
 
 ** process_timeout_msg(M)
 
@@ -89,7 +89,11 @@ then accumulate it; a TC that completes advances the round and fires a new-round
 event.
 
 - Implemented :: =core.go:OnTimeout=.
-- Faithful :: no deviation.
+- Differs :: a round entered on a TC, here or on a proposal, also fetches the
+  block the high QC certifies, or the oldest block missing below it
+  (=core.go:advanceRoundTC=, =fetchCertified=). A replica whose ledger lags can
+  elect a crashed leader the others do not, and then timeouts are all that
+  reach it.
 
 ** process_vote_msg(M)
 

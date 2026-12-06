@@ -218,7 +218,7 @@ func (c *Core) OnProposal(p *diempb.ProposalMsg) {
 	leader := c.leaders.GetLeader(round)
 	if p.GetSender() != leader || block.GetAuthor() != leader {
 		c.wrongLeader++
-		c.fetchBelow(block)
+		c.fetchCertified(block.GetQc())
 		return
 	}
 
@@ -245,17 +245,24 @@ func (c *Core) insert(b *diempb.Block) {
 	}
 }
 
-// fetchBelow asks for the oldest block missing below b, without inserting b.
-// DiemBFT v4 3.1 process_proposal_msg drops a proposal from a replica that
-// does not lead the round, and its block with it. Under reputation a replica
-// whose ledger lags elects from stale history and can take the real leader
-// for a wrong one. Those proposals are then its only sign of the gap, and
-// without the fetch it would never catch up and agree again.
-func (c *Core) fetchBelow(b *diempb.Block) {
-	parent := b.ParentID()
-	if !c.ledger.Known(parent) {
-		c.net.RequestBlock(parent)
-	} else if id := c.ledger.Missing(parent); id != nil {
+// fetchCertified asks for the block qc certifies if this ledger lacks it, or
+// else for the oldest block missing below it, unless the commit frontier has
+// passed it. DiemBFT section 3 has no block sync, and insert only fetches for
+// a block it is given. A replica whose ledger lags may drop the proposals that
+// would give it one: under reputation it elects from stale history and can
+// take the real leader for a wrong one, and if both picks are crashed
+// replicas no proposal comes at all. Certificates still reach it on proposals
+// and timeouts, and fetching below them lets it catch up and agree on the
+// leader again.
+func (c *Core) fetchCertified(qc *diempb.QuorumCert) {
+	if qc.Round() <= c.ledger.commitRound() {
+		return
+	}
+	id := qc.BlockID()
+	if c.ledger.Known(id) {
+		id = c.ledger.Missing(id)
+	}
+	if id != nil {
 		c.net.RequestBlock(id)
 	}
 }
@@ -277,10 +284,14 @@ func (c *Core) OnTimeout(m *diempb.TimeoutMsg) {
 	c.processNewRoundEvent(tc)
 }
 
-// advanceRoundTC is the Pacemaker's advance_round_tc, counted in TCRounds.
+// advanceRoundTC is the Pacemaker's advance_round_tc, counted in TCRounds. A
+// round entered on a TC also fetches below the high QC, which by then holds
+// every timeout's: a replica whose ledger lags may see nothing but timeouts.
+// Once per such round is enough to retry a walk that stalled.
 func (c *Core) advanceRoundTC(tc *diempb.TimeoutCert) {
 	if c.pacemaker.AdvanceRoundTC(tc) {
 		c.tcRounds++
+		c.fetchCertified(c.tree.HighQC())
 	}
 }
 
