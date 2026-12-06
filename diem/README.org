@@ -134,7 +134,11 @@ certificate.
 
 =RequestBlock= is block sync, which section 3 does not specify. A replica that
 misses an ancestor cannot speculate, so it holds the block and asks every peer
-for the oldest block missing below it (=core.go:insert=). It is a *quorum call*: a unicast has no
+for the oldest block missing below it (=core.go:insert=). It also fetches below
+the certificate of a proposal it drops for its leader, and below its high QC in
+every round it enters on a TC (=core.go:fetchCertified=): under reputation a
+replica whose ledger lags may elect a leader the others do not, and then no
+block reaches it to insert. It is a *quorum call*: a unicast has no
 reply, and asking every peer means one slow or Byzantine peer cannot hold the
 fetch up. The replies are read with =Results()=, and the first block whose
 recomputed id is the one asked for, and whose QC verifies, is taken
@@ -170,5 +174,7 @@ go run ./cmd/diem -local 4 -time 10s -payload 32 -workers 4
 
 Each replica runs four clients. It prints how many blocks and commands it
 committed, its mean propose-to-commit time, how many votes it declined
-for a missing ancestor, and how many messages the edge rejected. The =-local=
+for a missing ancestor, how many messages the edge rejected, how many
+current-round proposals came from a replica it did not take for the leader,
+and how many rounds it entered on a TC. The =-local=
 runs also check that every replica's log agrees over the prefix they share.
