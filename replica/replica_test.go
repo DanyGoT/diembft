@@ -179,8 +179,9 @@ func TestClusterCommitsIdenticalPrefix(t *testing.T) {
 }
 
 // TestResultCountsOwnCommands pins that a replica's result counts only the
-// commands submitted to it, so the replicas' throughputs sum to the system
-// rate rather than n times it, and that the interval stream covers every op.
+// commands committed in its own blocks, here those submitted to it, so the
+// replicas' throughputs sum to the system rate rather than n times it, and that
+// the interval stream covers every op.
 func TestResultCountsOwnCommands(t *testing.T) {
 	reps, run := cluster(t, 4, testRound, nil)
 
@@ -315,12 +316,12 @@ func TestSubmitCommitsOnEveryReplica(t *testing.T) {
 }
 
 // TestNetworkClientGetsAProof: a client submits to every replica over Gorums
-// and gets back a proof, which it checks, that its command committed in its
-// owner's block; its last command waits for f+1 answers instead. No other
-// replica proposes a command, so every log carries each command once.
+// and gets back a proof, which it checks, that its command committed; its last
+// command waits for f+1 answers instead. Every replica may propose a command,
+// and a leader leaves out what its branch carries, so every log carries each
+// command once.
 func TestNetworkClientGetsAProof(t *testing.T) {
-	const n, cmds = 4, 4
-	const client, owner = 6, 3 // the third of the sorted validators, 6 mod 4
+	const n, cmds, client = 4, 4, 6
 	var keys map[uint32]*ecdsa.PublicKey
 	reps, run := cluster(t, n, testRound, func(cfg *Config) { keys = cfg.Keys })
 	ctx, cancel := context.WithCancel(context.Background())
@@ -347,13 +348,10 @@ func TestNetworkClientGetsAProof(t *testing.T) {
 			}
 			continue
 		}
-		proof, err := c.Submit(sctx, command(client, seq))
+		_, err := c.Submit(sctx, command(client, seq))
 		scancel()
 		if err != nil {
 			t.Fatalf("Submit %d: %v", seq, err)
-		}
-		if a := proof.GetBlocks()[0].GetAuthor(); a != owner {
-			t.Errorf("command %d proposed by replica %d, want its owner %d", seq, a, owner)
 		}
 	}
 	committed := func() bool {
@@ -400,6 +398,47 @@ func alone(t *testing.T, startTimeout time.Duration) *Replica {
 		Peers:        map[uint32]string{1: "127.0.0.1:0", 2: down.Addr().String()},
 		StartTimeout: startTimeout,
 	})
+}
+
+// TestNetworkClientOutlivesACrashedReplica: no replica owns a client's
+// commands, so a client keeps committing when any one replica crashes. Client
+// 6 is the one replica 3 would own by client mod n.
+func TestNetworkClientOutlivesACrashedReplica(t *testing.T) {
+	const n, cmds, client, crashed = 4, 3, 6, 3
+	var keys map[uint32]*ecdsa.PublicKey
+	reps, _ := cluster(t, n, testRound, func(cfg *Config) { keys = cfg.Keys })
+	var wg sync.WaitGroup
+	t.Cleanup(wg.Wait) // after cancel: cleanups run last first
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	crashCtx, crash := context.WithCancel(ctx)
+	for _, r := range reps {
+		rctx := ctx
+		if r.ID() == crashed {
+			rctx = crashCtx
+		}
+		wg.Go(func() { _ = r.Run(rctx) })
+	}
+
+	addrs := make(map[uint32]string, n)
+	for _, r := range reps {
+		<-r.Started()
+		addrs[r.ID()] = r.net.Addr()
+	}
+	c, err := diemnet.Dial(addrs, nil, diem.NewVerifier(diemcrypto.New(nil, keys), diem.QuorumSize(n)))
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(c.Close)
+	crash()
+	for seq := uint64(1); seq <= cmds; seq++ {
+		sctx, scancel := context.WithTimeout(ctx, 5*time.Second)
+		_, err := c.Submit(sctx, command(client, seq))
+		scancel()
+		if err != nil {
+			t.Fatalf("Submit %d with replica %d crashed: %v", seq, crashed, err)
+		}
+	}
 }
 
 // TestRunFailsAtStartTimeout: a replica whose peer never comes up gives up at

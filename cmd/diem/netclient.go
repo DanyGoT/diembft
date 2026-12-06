@@ -125,7 +125,7 @@ func (o *options) netClient(ctx context.Context, c *diemnet.Client, m *benchkit.
 
 // clientBase is a random first client id. A replica drops a client's commands
 // at or below the last it committed, so ids must not repeat across runs
-// against the same replicas. Consecutive ids spread over the owners evenly.
+// against the same replicas.
 func clientBase() (uint64, error) {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {

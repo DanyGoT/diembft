@@ -72,10 +72,9 @@ type Config struct {
 // Replica is one DiemBFT replica: a protocol core and the Gorums transport
 // underneath.
 type Replica struct {
-	id         uint32
-	validators []uint32
-	core       *diem.Core
-	net        *diemnet.Transport
+	id   uint32
+	core *diem.Core
+	net  *diemnet.Transport
 
 	// mu serializes every call into the core: inbound messages, fetched
 	// blocks and the round timer. Gorums runs one sender's handlers in order,
@@ -146,8 +145,7 @@ func New(cfg Config) (*Replica, error) {
 	signer := diemcrypto.New(cfg.Key, cfg.Keys)
 	r := &Replica{
 		id:           cfg.ID,
-		validators:   validators,
-		pool:         &pool{batch: cfg.Batch, size: cfg.PoolSize},
+		pool:         newPool(cfg.Batch, cfg.PoolSize),
 		waiters:      newWaiters(cfg.PoolSize),
 		onCommit:     cfg.OnCommit,
 		measure:      cfg.Measure,
@@ -194,14 +192,15 @@ func (s stamper) Proposal(p *diempb.ProposalMsg) {
 // commit appends chain, which qc committed, to the log, oldest first, and
 // tells the clients of its commands. For a block this replica proposed, it
 // records the propose-to-commit latency and its commands' submit-to-commit
-// latency. OnCommit sees every block first, so a client sees its command
-// applied. It runs inside a core call, so mu is already held.
+// latency, so each command is timed once, by its proposer. OnCommit sees every
+// block first, so a client sees its command applied. It runs inside a core
+// call, so mu is already held.
 func (r *Replica) commit(chain []*diempb.Block, qc *diempb.QuorumCert) {
 	for _, b := range chain {
-		if own, ok := r.pool.committed(b, r.id); ok {
-			r.proposeToCommit += time.Since(own.sent)
+		if sent, carried, own := r.pool.committed(b, r.id); own {
+			r.proposeToCommit += time.Since(sent)
 			r.ownCommits++
-			for _, e := range own.entries {
+			for _, e := range carried {
 				r.m.Stats.AddLatency(time.Since(e.submitted))
 			}
 		}
@@ -226,13 +225,12 @@ func (r *Replica) Submit(cmd *diempb.Command) (*Pending, bool) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	p, err := r.enroll(cmd, true)
+	p, err := r.enroll(cmd)
 	return p, err == nil
 }
 
 // submit answers a network client: it waits for cmd to commit and returns the
-// proof. Every replica receives every command, and only cmd's owner proposes
-// it, so a command is in one block.
+// proof. Every replica receives every command and may propose it.
 func (r *Replica) submit(ctx context.Context, cmd *diempb.Command) (*diempb.CommitProof, error) {
 	ctx, cancel := context.WithTimeout(ctx, submitTimeout)
 	defer cancel()
@@ -242,7 +240,7 @@ func (r *Replica) submit(ctx context.Context, cmd *diempb.Command) (*diempb.Comm
 		return nil, ctx.Err() // Run holds mu until every replica is ready
 	}
 	r.mu.Lock()
-	p, err := r.enroll(cmd, r.owner(cmd.GetClient()) == r.id)
+	p, err := r.enroll(cmd)
 	r.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -258,25 +256,19 @@ func (r *Replica) submit(ctx context.Context, cmd *diempb.Command) (*diempb.Comm
 	}
 }
 
-// owner is the replica that proposes client's commands.
-func (r *Replica) owner(client uint64) uint32 {
-	return r.validators[client%uint64(len(r.validators))]
-}
-
-// enroll waits for cmd, and if propose, puts it in the pool the first time.
-func (r *Replica) enroll(cmd *diempb.Command, propose bool) (*Pending, error) {
+// enroll waits for cmd and puts it in the pool, which holds it once.
+func (r *Replica) enroll(cmd *diempb.Command) (*Pending, error) {
 	if r.stopped {
 		return nil, errStopped
 	}
 	p, fresh, err := r.waiters.add(cmd)
-	if err != nil || !fresh || !propose {
+	if err != nil || !fresh {
 		return p, err
 	}
-	if !r.pool.add(cmd.Encode()) {
+	if !r.pool.add(keyOf(cmd), cmd.Encode()) {
 		r.waiters.drop(cmd, p)
 		return nil, errFull
 	}
-	p.pooled = true
 	return p, nil
 }
 
@@ -335,8 +327,8 @@ func (r *Replica) start(ctx context.Context) error {
 	return err
 }
 
-// Result is the run's measurement: an op is a committed command submitted to
-// this replica, timed submit to commit on its own clock. Read it only after Run
+// Result is the run's measurement: an op is a command committed in a block this
+// replica proposed, timed from its arrival here to commit on its own clock. Read it only after Run
 // returns; it is nil if Run never reached the first round.
 func (r *Replica) Result() *benchkit.Result { return r.result }
 

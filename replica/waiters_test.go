@@ -116,20 +116,20 @@ func TestWaitersSharedUntilLastDrop(t *testing.T) {
 }
 
 // TestTimedOutCommandPooledOnce pins that a command whose callers all gave up
-// stays held while the pool has it, so the same command submitted again, as a
-// replayed call, does not enter the pool a second time.
+// stays in the pool, so the same command submitted again, as a replayed call,
+// does not enter it a second time.
 func TestTimedOutCommandPooledOnce(t *testing.T) {
-	r := &Replica{waiters: newWaiters(8), pool: &pool{batch: 8, size: 8}}
+	r := &Replica{waiters: newWaiters(8), pool: newPool(8, 8)}
 	a := command(1, 1)
-	p, err := r.enroll(a, true)
+	p, err := r.enroll(a)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.waiters.drop(a, p)
-	if again, err := r.enroll(a, true); err != nil || again != p {
-		t.Errorf("enroll again = %p, %v; want the first Pending", again, err)
+	if _, err := r.enroll(a); err != nil {
+		t.Errorf("enroll again: %v", err)
 	}
-	if r.pool.held != 1 {
-		t.Errorf("pool holds %d commands, want 1", r.pool.held)
+	if len(r.pool.queue) != 1 {
+		t.Errorf("pool holds %d commands, want 1", len(r.pool.queue))
 	}
 }

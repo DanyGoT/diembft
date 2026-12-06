@@ -14,16 +14,17 @@ var (
 // Pending is a submitted command. Done closes once it commits, and Proof is
 // then the proof.
 type Pending struct {
-	done   chan struct{}
-	proof  *diempb.CommitProof
-	refs   int  // the callers waiting on it
-	pooled bool // in this replica's pool, which keeps it until it commits
+	done  chan struct{}
+	proof *diempb.CommitProof
+	refs  int // the callers waiting on it
 }
 
 func (p *Pending) Done() <-chan struct{}      { return p.done }
 func (p *Pending) Proof() *diempb.CommitProof { return p.proof }
 
 type cmdKey struct{ client, seq uint64 }
+
+func keyOf(cmd *diempb.Command) cmdKey { return cmdKey{cmd.GetClient(), cmd.GetSeq()} }
 
 // waiters holds the submitted commands until they commit, in any replica's
 // block. It runs under the replica's lock.
@@ -48,7 +49,7 @@ func (w *waiters) add(cmd *diempb.Command) (p *Pending, fresh bool, err error) {
 	if cmd.GetSeq() <= w.last[cmd.GetClient()] {
 		return nil, false, errCommitted
 	}
-	k := cmdKey{cmd.GetClient(), cmd.GetSeq()}
+	k := keyOf(cmd)
 	if p := w.pending[k]; p != nil {
 		p.refs++
 		return p, false, nil
@@ -62,12 +63,11 @@ func (w *waiters) add(cmd *diempb.Command) (p *Pending, fresh bool, err error) {
 }
 
 // drop is one caller giving up on cmd. Its Pending goes once no one waits on
-// it, unless the pool holds cmd: the Pending then stays until cmd commits, so
-// cmd submitted again joins it rather than entering the pool twice.
+// it; the pool keeps cmd until it commits.
 func (w *waiters) drop(cmd *diempb.Command, p *Pending) {
-	k := cmdKey{cmd.GetClient(), cmd.GetSeq()}
+	k := keyOf(cmd)
 	p.refs--
-	if w.pending[k] == p && p.refs == 0 && !p.pooled {
+	if w.pending[k] == p && p.refs == 0 {
 		delete(w.pending, k)
 	}
 }
