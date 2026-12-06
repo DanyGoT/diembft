@@ -48,6 +48,12 @@ const simHorizon = 10 * time.Second
 
 func newSim(t *testing.T, n int, down ...uint32) *sim {
 	t.Helper()
+	return newSimElecting(t, n, false, down...)
+}
+
+// newSimElecting is newSim with leaders elected by reputation or round-robin.
+func newSimElecting(t *testing.T, n int, reputation bool, down ...uint32) *sim {
+	t.Helper()
 	s := &sim{
 		t:       t,
 		clock:   newFakeClock(),
@@ -80,6 +86,7 @@ func newSim(t *testing.T, n int, down ...uint32) *sim {
 			Clock:      s.clock,
 			RoundTimer: simTimer,
 			Lock:       new(sync.Mutex),
+			Reputation: reputation,
 		})
 	}
 	return s

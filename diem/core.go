@@ -1,6 +1,7 @@
 package diem
 
 import (
+	"fmt"
 	"sync"
 
 	"github.com/DanyGoT/diembft/proto/diempb"
@@ -28,7 +29,7 @@ type Core struct {
 }
 
 // Config is everything a Core needs. Every field is required except
-// MemPool, SafetyState and SafetyStore.
+// MemPool, SafetyState, SafetyStore and Reputation.
 type Config struct {
 	ID         uint32
 	Validators []uint32
@@ -54,6 +55,10 @@ type Config struct {
 	// SafetyStore saves the counters before every vote or timeout that raises
 	// them. Nil keeps them in memory only, so only crash-stop is safe.
 	SafetyStore SafetyStore
+
+	// Reputation elects leaders by reputation (paper 3.7) instead of
+	// round-robin.
+	Reputation bool
 }
 
 // State is a scalar snapshot of this replica's progress.
@@ -80,7 +85,14 @@ func New(cfg Config) *Core {
 	safety.set(cfg.SafetyState)
 	safety.store = cfg.SafetyStore
 	pacemaker := NewPacemaker(quorum, faulty, cfg.Clock, cfg.RoundTimer, cfg.Lock, cfg.Transport, safety, tree)
-	leaders := NewLeaderElection(cfg.Validators, nil, 0)
+	var history *MemLedger
+	if cfg.Reputation {
+		if cfg.Ledger.History < reputationLag+reputationWindow {
+			panic(fmt.Sprintf("diem: ledger history %d is shorter than the reputation walk", cfg.Ledger.History))
+		}
+		history = cfg.Ledger
+	}
+	leaders := NewLeaderElection(cfg.Validators, history, faulty)
 
 	return &Core{
 		id:     cfg.ID,
