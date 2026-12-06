@@ -1,14 +1,16 @@
 package diem
 
 import (
+	"iter"
 	"slices"
+	"sort"
 
 	"github.com/DanyGoT/diembft/proto/diempb"
 )
 
 // MemLedger is the in-memory ledger (paper 3.2): a branching tree of
 // speculative states extending the last committed one, plus the committed
-// blocks a lagging peer may still fetch.
+// blocks LeaderElection reads and a lagging peer may still fetch.
 //
 // The speculation tree is what lets a vote certify an execution result and not
 // just an ordering. A replica whose VM diverges speculates a different state
@@ -25,8 +27,8 @@ type MemLedger struct {
 	// the "higher level logic" the Ledger module is the gateway for.
 	OnCommit func(chain []*diempb.Block, qc *diempb.QuorumCert)
 
-	// History bounds the committed blocks kept for peers that fetch a block
-	// they missed. A persistent ledger store would keep them all; this one is
+	// History bounds the committed blocks kept for LeaderElection and for
+	// peers that fetch a block they missed. A persistent ledger store would keep them all; this one is
 	// a prototype and must not grow without bound during a long run.
 	History int
 
@@ -171,6 +173,23 @@ func (l *MemLedger) Commit(qc *diempb.QuorumCert) {
 func (l *MemLedger) CommittedBlock(blockID []byte) (*diempb.Block, bool) {
 	b, ok := l.committed[string(blockID)]
 	return b, ok
+}
+
+// committedBack yields the committed blocks at or below round, newest first,
+// down to the oldest one kept. Genesis is left out: it has no author and its
+// certificate no signers.
+func (l *MemLedger) committedBack(round uint64) iter.Seq[*diempb.Block] {
+	return func(yield func(*diempb.Block) bool) {
+		end := sort.Search(len(l.order), func(i int) bool {
+			return l.committed[l.order[i]].GetRound() > round
+		})
+		for i := end - 1; i >= 0; i-- {
+			b := l.committed[l.order[i]]
+			if b.GetRound() == 0 || !yield(b) {
+				return
+			}
+		}
+	}
 }
 
 // prune drops speculated states that can no longer be reached from the commit

@@ -80,7 +80,7 @@ func New(cfg Config) *Core {
 	safety.set(cfg.SafetyState)
 	safety.store = cfg.SafetyStore
 	pacemaker := NewPacemaker(quorum, faulty, cfg.Clock, cfg.RoundTimer, cfg.Lock, cfg.Transport, safety, tree)
-	leaders := NewLeaderElection(cfg.Validators)
+	leaders := NewLeaderElection(cfg.Validators, nil, 0)
 
 	return &Core{
 		id:     cfg.ID,
