@@ -15,10 +15,11 @@
 - Safety's counters are saved only with =-state= (=diem/safety.go:save=); without
   it a restarted replica can vote twice in a round. Nothing else is saved, so a
   restarted replica's ledger starts again from genesis.
-- Leaders rotate round-robin only. The paper's reputation election (3.7) is left
-  out, so a crashed replica costs three rounds in every rotation: its own two, and
-  the one before, whose votes go to it. The reputation code is on the branch
-  =archive/reputation-leader=.
+- Leaders rotate round-robin by default. With =-reputation= a leader is elected
+  per pair of rounds from committed history (3.7), but not as the paper does it,
+  and a replica whose ledger lags can disagree on the leader until it catches up.
+  Round-robin costs a crashed replica three rounds in every rotation: its own two,
+  and the one before, whose votes go to it.
 - Keys are seeded. With =-insecure-seeded-keys=, every replica derives the same
   insecure key set (=diemcrypto/ecdsa.go:SeededKeys=), and replicas talk without
   TLS, so the sender of a message is only claimed.
