@@ -104,7 +104,7 @@ those rounds time out.
 | TC validity | quorum of distinct signers, each over (round, own high_qc_round) | =verify.go:VerifyTC= |
 | edge verifies | QC, TC, block id and author signature checked at the edge only; Safety's inputs come from the edge or are built from votes and timeouts it checked (paper: Safety re-checks in valid_signatures) | =verify.go:Verifier=, =safety.go:Safety= |
 | one vote per signer/round | duplicate votes cannot reach a quorum | =blocktree.go:ProcessVote= |
-| proposer is leader | proposal round = current round, sender = author = leader; a current-round proposal from a non-leader is counted and its parent fetched, not voted on | =core.go:OnProposal=, =fetchBelow= |
+| proposer is leader | proposal round = current round, sender = author = leader; a current-round proposal from a non-leader is counted and its parent fetched, not voted on | =core.go:OnProposal=, =fetchCertified= |
 | vote to next leader | vote unicast to leader of r+1 | =core.go:OnProposal= |
 | leader extends high_qc | block built over highest QC, which absorbs every received timeout's high_qc; high_qc never lowers | =blocktree.go:GenerateBlock=, =ProcessQC=, =core.go:OnTimeout=, =processNewRoundEvent= |
 | round entry | enter qc.round+1 / tc.round+1, never backwards | =pacemaker.go:AdvanceRoundQC=, =AdvanceRoundTC= |
@@ -154,8 +154,9 @@ Lemma numbers here are DiemBFT's.
   crashed replica costs three rounds in every rotation: its own two, and the one
   before, whose votes go to it. The paper's scheme made replicas disagree on the leader
   under reordering (DiemBFT v4 3.7 update_leaders). Here a replica whose ledger lags
-  can still disagree until it catches up, so a proposal from a leader it does not
-  expect is counted and its parent fetched (=core.go:fetchBelow=).
+  can still disagree until it catches up, so it fetches below the certificate of a
+  proposal from a leader it does not expect, and below its high QC in every round
+  it enters on a TC (=core.go:fetchCertified=).
 - =RoundTimer= has no cap. Liveness rests on the commit gap growing by one per
   stalled round until the timer exceeds the post-GST round time; Lemma 9 argues
   with a fixed 5\Delta timer, not a growing one.

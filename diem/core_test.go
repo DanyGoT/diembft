@@ -147,8 +147,48 @@ func TestCoreFetchesBelowAWrongLeadersProposal(t *testing.T) {
 	}
 }
 
-// voteFor builds replica from's honest vote for b, by running a real Safety
-// over a ledger that has speculated the block.
+// TestCoreSkipsFetchesBelowTheCommitFrontier: a block at or below the commit
+// frontier is pruned on every honest replica, so asking for it costs a request
+// to every peer and brings nothing back.
+func TestCoreSkipsFetchesBelowTheCommitFrontier(t *testing.T) {
+	f := newCoreFixture(t)
+	commitChain(f.ledger, link{1, 1, nil}, link{2, 1, nil}, link{3, 2, nil}, link{4, 2, nil})
+	b := NewBlock(1, 3, nil, bareQC(hashOf(0xEE), 2)) // round 3 is replica 2's
+	f.core.OnProposal(diempb.ProposalMsg_builder{
+		Block:        b,
+		HighCommitQc: genesisQC,
+		Sender:       1,
+		Sig:          signAs(1, b.GetId()),
+	}.Build())
+
+	if got := f.core.State().WrongLeader; got != 1 {
+		t.Fatalf("setup: WrongLeader = %d, want 1", got)
+	}
+	if len(f.net.requests) != 0 {
+		t.Fatalf("requested %x below the commit frontier at round 4", f.net.requests)
+	}
+}
+
+// TestCoreFetchesBelowTheHighQCOnATC: a replica whose ledger lags can elect a
+// crashed leader that the others do not, and then no proposal ever reaches it
+// to fetch below. The timeouts still do, each with a certificate.
+func TestCoreFetchesBelowTheHighQCOnATC(t *testing.T) {
+	f := newCoreFixture(t)
+	certified := hashOf(0xDD)
+	for _, from := range []uint32{1, 3, 4} { // a quorum for round 4
+		info := timeoutInfoFrom(t, from, testN, 4, 3)
+		info.SetHighQc(bareQC(certified, 3))
+		f.core.OnTimeout(timeoutMsg(info))
+	}
+
+	if got := f.core.State().TCRounds; got != 1 {
+		t.Fatalf("setup: TCRounds = %d, want 1", got)
+	}
+	if len(f.net.requests) != 1 || !bytes.Equal(f.net.requests[0], certified) {
+		t.Fatalf("requested %x, want the certified block %x once", f.net.requests, certified)
+	}
+}
+
 func voteFor(t *testing.T, from uint32, b *diempb.Block) *diempb.VoteMsg {
 	t.Helper()
 	ledger := NewMemLedger()
