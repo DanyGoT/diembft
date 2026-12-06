@@ -122,6 +122,29 @@ func TestCoreRejectsProposals(t *testing.T) {
 	}
 }
 
+// TestCoreFetchesBelowAWrongLeadersProposal: a replica whose ledger lags elects
+// from stale history and takes the real leader's proposals for a wrong
+// leader's. Those proposals are its only sign of the gap, so it must still
+// fetch the certified parent it is missing, or it never catches up.
+func TestCoreFetchesBelowAWrongLeadersProposal(t *testing.T) {
+	f := newCoreFixture(t)
+	parent := hashOf(0xEE)
+	b := NewBlock(1, 5, nil, bareQC(parent, 4)) // round 5 is replica 3's
+	f.core.OnProposal(diempb.ProposalMsg_builder{
+		Block:        b,
+		HighCommitQc: genesisQC,
+		Sender:       1,
+		Sig:          signAs(1, b.GetId()),
+	}.Build())
+
+	if len(f.net.votes) != 0 {
+		t.Fatal("voted for a proposal from a replica that does not lead the round")
+	}
+	if len(f.net.requests) != 1 || !bytes.Equal(f.net.requests[0], parent) {
+		t.Fatalf("requested %x, want the missing parent %x", f.net.requests, parent)
+	}
+}
+
 // voteFor builds replica from's honest vote for b, by running a real Safety
 // over a ledger that has speculated the block.
 func voteFor(t *testing.T, from uint32, b *diempb.Block) *diempb.VoteMsg {
