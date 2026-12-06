@@ -10,106 +10,107 @@ import (
 
 const self = 1
 
-func block(author uint32, round uint64) *diempb.Block {
-	return diempb.Block_builder{Author: author, Round: round}.Build()
-}
-
-func cmds(names ...string) [][]byte {
-	out := make([][]byte, len(names))
-	for i, n := range names {
-		out[i] = []byte(n)
-	}
-	return out
-}
-
-func newPool(batch int, names ...string) *pool {
-	p := &pool{batch: batch, size: len(names)}
-	for _, c := range cmds(names...) {
-		p.add(c)
+func poolOf(batch int, cmds ...*diempb.Command) *pool {
+	p := newPool(batch, len(cmds))
+	for _, c := range cmds {
+		p.add(keyOf(c), c.Encode())
 	}
 	return p
 }
 
-func wantQueue(t *testing.T, p *pool, names ...string) {
+// by is a block of round, proposed by author, carrying cmds.
+func by(author uint32, round uint64, cmds ...*diempb.Command) *diempb.Block {
+	b := carrying(round, cmds...)
+	b.SetAuthor(author)
+	return b
+}
+
+func wantCmds(t *testing.T, what string, got [][]byte, want ...*diempb.Command) {
 	t.Helper()
-	var got [][]byte
-	for _, e := range p.queue {
-		got = append(got, e.cmd)
+	enc := make([][]byte, len(want))
+	for i, c := range want {
+		enc[i] = c.Encode()
 	}
-	if !slices.EqualFunc(got, cmds(names...), slices.Equal) {
-		t.Errorf("queue = %q, want %q", got, names)
-	}
-}
-
-// TestPoolRequeuesAbandonedProposals pins that commands in proposals that can
-// no longer commit go back to the front of the queue, oldest round first.
-func TestPoolRequeuesAbandonedProposals(t *testing.T) {
-	p := newPool(2, "a", "b", "c", "d", "e")
-	p.GetTransactions(nil)
-	p.proposed(5, time.Now())
-	p.GetTransactions(nil)
-	p.proposed(7, time.Now())
-
-	if _, own := p.committed(block(2, 8), self); own {
-		t.Error("a block by another author reported as own")
-	}
-	wantQueue(t, p, "a", "b", "c", "d", "e")
-	if len(p.inflight) != 0 {
-		t.Errorf("inflight = %v, want empty", p.inflight)
+	if !slices.EqualFunc(got, enc, slices.Equal) {
+		t.Errorf("%s: got %d commands %q, want %v", what, len(got), got, want)
 	}
 }
 
-// TestPoolKeepsCommittedAncestors pins that an own proposal committed as an
-// ancestor is settled, not requeued, when a later block commits after it, and
-// that a proposal above the committed round stays in flight.
-func TestPoolKeepsCommittedAncestors(t *testing.T) {
-	p := newPool(1, "a", "b", "c")
-	sent := time.Now()
-	p.GetTransactions(nil)
-	p.proposed(5, sent)
-	p.GetTransactions(nil)
-	p.proposed(7, time.Now())
-	p.GetTransactions(nil)
-	p.proposed(9, time.Now())
+// TestPoolLeavesOutTheBranch pins the shared pool's exclusion: a leader leaves
+// out what the branch it extends already carries, without using up the batch
+// on it, and the same command is eligible again on another branch, so a branch
+// that is abandoned needs nothing put back. It commits once and is gone.
+func TestPoolLeavesOutTheBranch(t *testing.T) {
+	a, b, c := command(1, 1), command(2, 1), command(3, 1)
+	p := poolOf(2, a, b, c)
 
-	if f, own := p.committed(block(self, 5), self); !own || !f.sent.Equal(sent) {
-		t.Errorf("committed(own round 5) = %v, %v, want sent %v, true", f, own, sent)
-	}
-	p.committed(block(2, 8), self)
-	wantQueue(t, p, "b")
-	if len(p.inflight) != 1 || p.inflight[0].round != 9 {
-		t.Errorf("inflight = %v, want round 9 only", p.inflight)
-	}
+	branch := []*diempb.Block{by(2, 4, a)}
+	wantCmds(t, "over a branch carrying a", p.GetTransactions(branch), b, c)
+	wantCmds(t, "over another branch", p.GetTransactions(nil), a, b)
+
+	p.committed(by(3, 5, a), self)
+	wantCmds(t, "after a committed", p.GetTransactions(nil), b, c)
 }
 
-// TestPoolRequeuesUnsentHandout pins that a handout whose proposal was never
-// sent, because signing failed, is handed out again.
-func TestPoolRequeuesUnsentHandout(t *testing.T) {
-	p := newPool(1, "a", "b")
-	p.GetTransactions(nil)
-	if got := p.GetTransactions(nil); !slices.EqualFunc(got, cmds("a"), slices.Equal) {
-		t.Errorf("second handout = %q, want [a]", got)
-	}
+// TestPoolLeavesOutOvertakenSeqs: a client's commands commit in seq order, so
+// with seq 2 on the branch, seq 1 cannot commit above it.
+func TestPoolLeavesOutOvertakenSeqs(t *testing.T) {
+	p := poolOf(4, command(1, 1), command(2, 1))
+	wantCmds(t, "over a branch carrying client 1's seq 2", p.GetTransactions([]*diempb.Block{by(2, 4, command(1, 2))}), command(2, 1))
 }
 
-// TestPoolFreesCommittedCommands pins that a command stops counting against
-// the pool's size once its own block commits, and not before: a pool that
-// never frees space refuses every Submit once it has filled.
-func TestPoolFreesCommittedCommands(t *testing.T) {
-	p := newPool(1, "a")
-	if p.add([]byte("b")) {
+// TestPoolDropsWhatAnyBlockSettles pins that every replica frees its pool on
+// every commit, whoever proposed the block: the committed command, and an
+// older one of the same client that a client left behind and that can no
+// longer commit. A pool that frees only its own blocks fills up.
+func TestPoolDropsWhatAnyBlockSettles(t *testing.T) {
+	left, next, other := command(1, 1), command(1, 2), command(2, 1)
+	p := poolOf(4, left, next, other)
+	if p.add(keyOf(command(3, 1)), command(3, 1).Encode()) {
 		t.Fatal("a full pool accepted a command")
 	}
-	p.GetTransactions(nil)
-	p.proposed(5, time.Now())
-	p.committed(block(2, 4), self)
-	if p.add([]byte("b")) {
-		t.Fatal("a command in flight stopped counting before it committed")
+	if _, carried, own := p.committed(by(2, 5, next), self); own || carried != nil {
+		t.Errorf("another replica's block: own %v, carried %d; want false, none", own, len(carried))
 	}
-	if f, _ := p.committed(block(self, 5), self); len(f.entries) != 1 {
-		t.Fatalf("committed returned %d entries, want 1", len(f.entries))
+	wantCmds(t, "after client 1's seq 2 committed", p.GetTransactions(nil), other)
+	if !p.add(keyOf(command(3, 1)), command(3, 1).Encode()) {
+		t.Error("the committed commands still count against the pool's size")
 	}
-	if !p.add([]byte("b")) {
-		t.Error("a committed command still counts against the pool's size")
+}
+
+// TestPoolHoldsACommandOnce: a command submitted again, as a replayed call or
+// by a second client connection, is held once, even when the pool is full.
+func TestPoolHoldsACommandOnce(t *testing.T) {
+	a := command(1, 1)
+	p := poolOf(4, a)
+	if !p.add(keyOf(a), a.Encode()) {
+		t.Fatal("a full pool refused a command it already holds")
+	}
+	if len(p.queue) != 1 {
+		t.Errorf("the pool holds %d copies, want 1", len(p.queue))
+	}
+}
+
+// TestPoolTimesOwnBlocks pins what an own commit reports: when it was sent,
+// and only the commands it committed, not an older one it settled with them.
+// A proposal of its own at or below the committed round is forgotten.
+func TestPoolTimesOwnBlocks(t *testing.T) {
+	left, next := command(1, 1), command(1, 2)
+	p := poolOf(4, left, next)
+	sent := time.Now()
+	p.proposed(5, sent)
+	p.proposed(7, time.Now())
+	p.proposed(9, time.Now())
+
+	gotSent, carried, own := p.committed(by(self, 5, next), self)
+	if !own || !gotSent.Equal(sent) {
+		t.Errorf("own round 5: own %v, sent %v; want true, %v", own, gotSent, sent)
+	}
+	if len(carried) != 1 || carried[0].key != keyOf(next) {
+		t.Errorf("own round 5 carried %v, want client 1's seq 2 only", carried)
+	}
+	p.committed(by(2, 8), self)
+	if len(p.flights) != 1 || p.flights[0].round != 9 {
+		t.Errorf("flights = %v, want round 9 only", p.flights)
 	}
 }

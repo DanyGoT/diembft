@@ -87,7 +87,7 @@ the rest of the replica, so it trusts what the edge checked
 * Interfaces
 
 This package declares five, all in =seams.go=, and each has a real
-implementation and a test one: =MemPool= (=replica.Payload= and =fifoPool=)
+implementation and a test one: =MemPool= (=replica/pool.go:pool= and =fifoPool=)
 supplies a leader's payload, =Transport= (=diemnet= and the sim's in-memory
 network) is the hand-off out of the core, =Crypto= (=diemcrypto= and
 =testSigner=) signs and verifies digests as plain bytes, with the signer id as an
@@ -122,8 +122,9 @@ rpc Ping(Empty)     returns (Empty)       { option (gorums.quorumcall) = true; }
 
 A client sends =Submit= to every replica and takes the first reply whose proof
 checks out (=verify.go:VerifyCommit=), as block sync does, so it trusts no
-single replica. Only the command's owner proposes it
-(=replica/replica.go:owner=), so it rides in one block.
+single replica. Every replica pools the command and may propose it, and a
+leader leaves out what the branch it extends already carries
+(=replica/pool.go:GetTransactions=), so it rides in one committed block.
 
 Votes are *unicast*: DiemBFT 3.1 sends a vote to the leader of the next round
 alone, because that leader is the only replica that will propose over the
