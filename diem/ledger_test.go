@@ -204,3 +204,36 @@ func TestHistoryBoundsRetentionButKeepsFrontier(t *testing.T) {
 		t.Fatal("the current frontier was forgotten")
 	}
 }
+
+func TestCommittedBackYieldsNewestFirstAtOrBelowRound(t *testing.T) {
+	l := NewMemLedger()
+	b := commitChain(l, link{round: 1}, link{round: 2}, link{round: 4}, link{round: 5})
+
+	for _, c := range []struct {
+		round uint64
+		want  []*diempb.Block
+	}{
+		{0, nil},
+		{2, []*diempb.Block{b[1], b[0]}},
+		{3, []*diempb.Block{b[1], b[0]}},
+		{9, []*diempb.Block{b[3], b[2], b[1], b[0]}},
+	} {
+		if got := slices.Collect(l.committedBack(c.round)); !slices.Equal(got, c.want) {
+			t.Errorf("committedBack(%d) = %v, want %v", c.round, rounds(got), rounds(c.want))
+		}
+	}
+
+	l.History = 2
+	commitChain(l, link{round: 1}, link{round: 2}, link{round: 4}, link{round: 5}, link{round: 6})
+	if got := rounds(slices.Collect(l.committedBack(9))); !slices.Equal(got, []uint64{6, 5}) {
+		t.Errorf("past the history bound committedBack(9) = %v, want [6 5]", got)
+	}
+}
+
+func rounds(bs []*diempb.Block) []uint64 {
+	out := make([]uint64, len(bs))
+	for i, b := range bs {
+		out[i] = b.GetRound()
+	}
+	return out
+}
