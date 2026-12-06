@@ -106,6 +106,10 @@ sign its id and broadcast the proposal.
 - Implemented :: =core.go:processNewRoundEvent=. The payload comes from
   =core.go:Config.MemPool=, nil-checked there. The =sign= call is the only
   =crypto= call in =core.go=.
+- Differs :: the pool is handed the uncommitted blocks the proposal extends
+  (=ledger.go:MemLedger.Branch=). A leader that has not speculated all of
+  them, because it certified a block from the votes before the block arrived,
+  proposes an empty payload rather than repeat a command on its branch.
 - Differs :: the paper forwards =last_tc= verbatim. =processNewRoundEvent=
   passes it through =core.go:justifyingTC=, which returns nil when the block's
   own QC is already from round-1. Forwarding it would produce a proposal that
@@ -463,8 +467,9 @@ The only procedure the paper declares in this module, with no body.
   =core.go:processNewRoundEvent=. In production it is
   =replica/pool.go:pool=, over the commands clients submit with
   =replica.go:Replica.Submit=.
-- Differs :: nothing the paper constrains. An empty result is normal and still
-  produces a block, since the pipeline is what commits the blocks below it.
+- Differs :: it takes the branch the proposal extends, which the paper's
+  takes no argument for. An empty result is normal and still produces a
+  block, since the pipeline is what commits the blocks below it.
   The pool keeps what it hands out until it commits, and puts back the
   commands of a proposal that can no longer commit.
 

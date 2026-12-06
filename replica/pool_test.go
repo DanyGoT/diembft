@@ -45,9 +45,9 @@ func wantQueue(t *testing.T, p *pool, names ...string) {
 // no longer commit go back to the front of the queue, oldest round first.
 func TestPoolRequeuesAbandonedProposals(t *testing.T) {
 	p := newPool(2, "a", "b", "c", "d", "e")
-	p.GetTransactions()
+	p.GetTransactions(nil)
 	p.proposed(5, time.Now())
-	p.GetTransactions()
+	p.GetTransactions(nil)
 	p.proposed(7, time.Now())
 
 	if _, own := p.committed(block(2, 8), self); own {
@@ -65,11 +65,11 @@ func TestPoolRequeuesAbandonedProposals(t *testing.T) {
 func TestPoolKeepsCommittedAncestors(t *testing.T) {
 	p := newPool(1, "a", "b", "c")
 	sent := time.Now()
-	p.GetTransactions()
+	p.GetTransactions(nil)
 	p.proposed(5, sent)
-	p.GetTransactions()
+	p.GetTransactions(nil)
 	p.proposed(7, time.Now())
-	p.GetTransactions()
+	p.GetTransactions(nil)
 	p.proposed(9, time.Now())
 
 	if f, own := p.committed(block(self, 5), self); !own || !f.sent.Equal(sent) {
@@ -86,8 +86,8 @@ func TestPoolKeepsCommittedAncestors(t *testing.T) {
 // sent, because signing failed, is handed out again.
 func TestPoolRequeuesUnsentHandout(t *testing.T) {
 	p := newPool(1, "a", "b")
-	p.GetTransactions()
-	if got := p.GetTransactions(); !slices.EqualFunc(got, cmds("a"), slices.Equal) {
+	p.GetTransactions(nil)
+	if got := p.GetTransactions(nil); !slices.EqualFunc(got, cmds("a"), slices.Equal) {
 		t.Errorf("second handout = %q, want [a]", got)
 	}
 }
@@ -100,7 +100,7 @@ func TestPoolFreesCommittedCommands(t *testing.T) {
 	if p.add([]byte("b")) {
 		t.Fatal("a full pool accepted a command")
 	}
-	p.GetTransactions()
+	p.GetTransactions(nil)
 	p.proposed(5, time.Now())
 	p.committed(block(2, 4), self)
 	if p.add([]byte("b")) {

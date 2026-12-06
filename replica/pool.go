@@ -49,7 +49,7 @@ func (p *pool) add(cmd []byte) bool {
 // GetTransactions is the paper's MemPool.get_transactions (3.6). A previous
 // handout that was never sent, because signing the proposal failed, goes back
 // first.
-func (p *pool) GetTransactions() [][]byte {
+func (p *pool) GetTransactions([]*diempb.Block) [][]byte {
 	p.requeue(p.handout)
 	n := min(p.batch, len(p.queue))
 	if n == 0 {

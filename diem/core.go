@@ -264,9 +264,12 @@ func (c *Core) processNewRoundEvent(lastTC *diempb.TimeoutCert) {
 	if c.leaders.GetLeader(round) != c.id {
 		return
 	}
+	// A leader that has not speculated every block it extends cannot tell
+	// what is already on them, so it proposes an empty payload rather than
+	// repeat a command there.
 	var txns [][]byte
-	if c.mempool != nil {
-		txns = c.mempool.GetTransactions()
+	if branch, ok := c.ledger.Branch(c.tree.HighQC().GetVoteInfo().GetId()); ok && c.mempool != nil {
+		txns = c.mempool.GetTransactions(branch)
 	}
 	b := c.tree.GenerateBlock(txns, round)
 	sig, err := sign(c.crypto, c.id, b.GetId())

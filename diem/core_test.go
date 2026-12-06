@@ -1,6 +1,7 @@
 package diem
 
 import (
+	"bytes"
 	"sync"
 	"testing"
 	"time"
@@ -19,17 +20,18 @@ type coreFixture struct {
 	core   *Core
 	ledger *MemLedger
 	net    *recordNet
+	pool   *fifoPool
 }
 
 func newCoreFixture(t *testing.T) *coreFixture {
 	t.Helper()
-	f := &coreFixture{ledger: NewMemLedger(), net: &recordNet{}}
+	f := &coreFixture{ledger: NewMemLedger(), net: &recordNet{}, pool: &fifoPool{batch: 2}}
 	ids := []uint32{1, 2, 3, 4}
 	f.core = New(Config{
 		ID:         2,
 		Validators: ids,
 		Ledger:     f.ledger,
-		MemPool:    &fifoPool{batch: 2},
+		MemPool:    f.pool,
 		Crypto:     newTestSigner(testN),
 		Transport:  f.net,
 		Clock:      newFakeClock(),
@@ -150,6 +152,49 @@ func TestCoreFormsQCFromQuorum(t *testing.T) {
 	}
 	if len(f.net.proposals) != 1 {
 		t.Fatalf("emitted %d proposals as the round-2 leader, want 1", len(f.net.proposals))
+	}
+}
+
+// TestCoreHandsThePoolItsBranch: the round-2 leader proposes over round 1's
+// block, which is uncommitted, so its pool must see that block to leave out
+// what it carries.
+func TestCoreHandsThePoolItsBranch(t *testing.T) {
+	f := newCoreFixture(t)
+	f.pool.Add([]byte{0xbb})
+	p := proposal(1, 1, 1)
+	f.core.OnProposal(p)
+	for _, from := range []uint32{1, 3, 4} {
+		f.core.OnVote(voteFor(t, from, p.GetBlock()))
+	}
+	if len(f.net.proposals) != 1 {
+		t.Fatalf("emitted %d proposals as the round-2 leader, want 1", len(f.net.proposals))
+	}
+	if got := f.pool.branch; len(got) != 1 || !bytes.Equal(got[0].GetId(), p.GetBlock().GetId()) {
+		t.Errorf("the pool saw branch %v, want round 1's block", got)
+	}
+	if got := f.net.proposals[0].GetBlock().GetPayload(); len(got) != 1 {
+		t.Errorf("proposed %d commands, want the 1 queued", len(got))
+	}
+}
+
+// TestCoreProposesNothingOverAnUnknownBranch: a leader can certify a block
+// from the votes before the block itself arrives. It cannot tell what that
+// block carries, so it proposes an empty payload and leaves the pool alone.
+func TestCoreProposesNothingOverAnUnknownBranch(t *testing.T) {
+	f := newCoreFixture(t)
+	f.pool.Add([]byte{0xbb})
+	b := proposal(1, 1, 1).GetBlock()
+	for _, from := range []uint32{1, 3, 4} {
+		f.core.OnVote(voteFor(t, from, b))
+	}
+	if len(f.net.proposals) != 1 {
+		t.Fatalf("emitted %d proposals as the round-2 leader, want 1", len(f.net.proposals))
+	}
+	if got := f.net.proposals[0].GetBlock().GetPayload(); len(got) != 0 {
+		t.Errorf("proposed %d commands over a block it never saw, want none", len(got))
+	}
+	if len(f.pool.q) != 1 {
+		t.Errorf("the pool handed out its command, want it kept")
 	}
 }
 

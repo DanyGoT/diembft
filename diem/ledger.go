@@ -133,35 +133,39 @@ func (l *MemLedger) PendingState(blockID []byte) ([]byte, bool) {
 	return s.state, ok
 }
 
-// Commit exports the pending prefix ending at the block qc commits, its
-// vote's parent, and discards the branches forking below it.
-func (l *MemLedger) Commit(qc *diempb.QuorumCert) {
-	blockID := qc.GetVoteInfo().GetParentId()
-	if string(blockID) == l.commitID {
-		return // already committed; the common case, since every QC re-commits
-	}
-	// Walk back to the commit frontier, then apply forward so the ledger sees
-	// commit order.
-	var chain []speculated
+// Branch is the speculated blocks from blockID back to the commit frontier,
+// newest first, and false if blockID does not reach the frontier through
+// speculated blocks. The frontier itself has an empty branch.
+func (l *MemLedger) Branch(blockID []byte) ([]*diempb.Block, bool) {
+	var branch []*diempb.Block
 	for id := string(blockID); id != l.commitID; {
 		s, ok := l.pending[id]
 		if !ok {
-			return // blockID is not a descendant of the frontier: nothing to do
+			return nil, false
 		}
-		chain = append(chain, s)
+		branch = append(branch, s.block)
 		id = string(s.block.ParentID())
 	}
-	blocks := make([]*diempb.Block, len(chain))
-	for i, s := range slices.Backward(chain) {
-		id := string(s.block.GetId())
+	return branch, true
+}
+
+// Commit exports the pending prefix ending at the block qc commits, its
+// vote's parent, and discards the branches forking below it.
+func (l *MemLedger) Commit(qc *diempb.QuorumCert) {
+	branch, ok := l.Branch(qc.GetVoteInfo().GetParentId())
+	if !ok || len(branch) == 0 {
+		return // not a descendant of the frontier, or already committed
+	}
+	slices.Reverse(branch) // apply in commit order
+	for _, b := range branch {
+		id := string(b.GetId())
+		l.commitID, l.commitState = id, l.pending[id].state
 		delete(l.pending, id)
-		l.committed[id] = s.block
+		l.committed[id] = b
 		l.order = append(l.order, id)
-		l.commitID, l.commitState = id, s.state
-		blocks[len(chain)-1-i] = s.block
 	}
 	if l.OnCommit != nil {
-		l.OnCommit(blocks, qc)
+		l.OnCommit(branch, qc)
 	}
 	l.prune()
 	l.forget()

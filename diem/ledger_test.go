@@ -65,6 +65,35 @@ func TestPendingStateAnswersForCommittedAndPendingBlocks(t *testing.T) {
 	}
 }
 
+// TestBranchWalksToTheFrontier: Branch is the speculated blocks back to the
+// commit frontier, newest first; empty at the frontier, and not known past a
+// gap or for a block never seen.
+func TestBranchWalksToTheFrontier(t *testing.T) {
+	l := NewMemLedger()
+	b1 := NewBlock(1, 1, nil, bareQC(genesisBlock.GetId(), 0))
+	b2 := NewBlock(1, 2, nil, bareQC(b1.GetId(), 1))
+	held := NewBlock(1, 4, nil, bareQC(hashOf(0xEE), 3))
+	for _, b := range []*diempb.Block{b1, b2, held} {
+		l.Speculate(b)
+	}
+
+	if got, ok := l.Branch(b2.GetId()); !ok || !slices.Equal(got, []*diempb.Block{b2, b1}) {
+		t.Errorf("Branch(b2) = %v, %v; want [b2 b1], true", got, ok)
+	}
+	if got, ok := l.Branch(genesisBlock.GetId()); !ok || len(got) != 0 {
+		t.Errorf("Branch(frontier) = %v, %v; want empty, true", got, ok)
+	}
+	for _, id := range [][]byte{held.GetId(), hashOf(0xFF)} {
+		if _, ok := l.Branch(id); ok {
+			t.Errorf("Branch(%x) is known, want not", id[:2])
+		}
+	}
+	l.Commit(committing(b1.GetId()))
+	if got, ok := l.Branch(b2.GetId()); !ok || !slices.Equal(got, []*diempb.Block{b2}) {
+		t.Errorf("after committing b1, Branch(b2) = %v, %v; want [b2], true", got, ok)
+	}
+}
+
 // committing is a certificate whose vote commits the block with id.
 func committing(id []byte) *diempb.QuorumCert {
 	return qcWith(voteInfo(hashOf(0xC0), 0, id, 0), hashOf(1))
