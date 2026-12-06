@@ -33,13 +33,14 @@ func chain(n uint64, signers func(uint64) []uint32) []link {
 func roundRobin(round uint64) uint32 { return uint32((round/2)%4 + 1) }
 
 // TestReputationElectsOnlyRecentSignersButNotRecentAuthors pins the two sets:
-// replica 4 stopped signing before the window, so it is out, and the newest
-// block's author is held out too. Round-robin elects 4 every fourth pair, so
-// an election that always falls back fails here.
+// replica 4 stopped signing just before the window, so it is out, and the
+// newest block's author is held out too. Round-robin elects 4 every fourth
+// pair, so an election that always falls back fails here, and so does one
+// that reads a block more than the window.
 func TestReputationElectsOnlyRecentSignersButNotRecentAuthors(t *testing.T) {
 	l := NewMemLedger()
 	commitChain(l, chain(29, func(r uint64) []uint32 {
-		if r <= 10 {
+		if r <= 29-reputationWindow {
 			return []uint32{1, 2, 3, 4}
 		}
 		return []uint32{1, 2, 3}
@@ -49,13 +50,14 @@ func TestReputationElectsOnlyRecentSignersButNotRecentAuthors(t *testing.T) {
 	newest := roundRobin(29) // the author of round 29, the newest block every pair below reads
 	seen := map[uint32]bool{}
 	for pair := uint64(17); pair < 80; pair++ { // anchor 2·17−4 = 30 and up, past round 29
-		for _, round := range []uint64{2 * pair, 2*pair + 1} {
-			got := e.GetLeader(round)
-			if got == 4 || got == newest {
-				t.Fatalf("GetLeader(%d) = %d, want neither the silent replica 4 nor the newest author %d", round, got, newest)
-			}
-			seen[got] = true
+		got := e.GetLeader(2 * pair)
+		if got == 4 || got == newest {
+			t.Fatalf("GetLeader(%d) = %d, want neither the silent replica 4 nor the newest author %d", 2*pair, got, newest)
 		}
+		if second := e.GetLeader(2*pair + 1); second != got {
+			t.Fatalf("GetLeader(%d) = %d but GetLeader(%d) = %d, want one leader per pair", 2*pair, got, 2*pair+1, second)
+		}
+		seen[got] = true
 	}
 	if len(seen) != 2 {
 		t.Errorf("elected %v over 63 pairs, want both remaining candidates", seen)

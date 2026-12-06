@@ -194,9 +194,10 @@ func TestCommittedBackYieldsNewestFirstAtOrBelowRound(t *testing.T) {
 		}
 	}
 
-	l.History = 2
-	commitChain(l, link{round: 1}, link{round: 2}, link{round: 4}, link{round: 5}, link{round: 6})
-	if got := rounds(slices.Collect(l.committedBack(9))); !slices.Equal(got, []uint64{6, 5}) {
+	pruned := NewMemLedger()
+	pruned.History = 2
+	commitChain(pruned, link{round: 1}, link{round: 2}, link{round: 4}, link{round: 5}, link{round: 6})
+	if got := rounds(slices.Collect(pruned.committedBack(9))); !slices.Equal(got, []uint64{6, 5}) {
 		t.Errorf("past the history bound committedBack(9) = %v, want [6 5]", got)
 	}
 }
