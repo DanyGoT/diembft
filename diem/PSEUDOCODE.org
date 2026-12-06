@@ -510,13 +510,15 @@ leader.
   chain the last =reputationWindow= (10) committed blocks are read. The active
   set is the signers of their QCs and the excluded set the first =exclude=
   (= f) distinct authors among them, newest first. The leader is
-  =candidates[sha256(p) mod |candidates|]=, the candidates being active and not
-  excluded, in validator order. =validators= is sorted at construction
+  =candidates[h mod |candidates|]=, h being the first 8 bytes of =sha256(p)=
+  read big-endian and the candidates those active and not excluded, in
+  validator order. =validators= is sorted at construction
   (=leader.go:NewLeaderElection=) so every replica indexes the same rotation.
   Replicas that have committed that far agree. One whose ledger lags uses what
   it has and can disagree until it catches up. A replica restarted with an empty
-  ledger is the extreme case: it elects round-robin until it has committed that
-  far again.
+  ledger is the extreme case: it elects round-robin until it commits a block,
+  then by reputation from what little it has, and agrees again only once it has
+  committed past the anchor.
 
 ** update_leaders(qc), elect_reputation_leader(qc)
 

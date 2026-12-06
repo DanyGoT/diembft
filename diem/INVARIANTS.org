@@ -67,9 +67,15 @@ outright: a crashed replica costs three rounds in every rotation, its own two an
 one before, whose votes go to it.
 
 What liveness relies on under reputation: a window of full quorums has at least 2f+1
-signers, excluding at most f leaves f+1 candidates, so one is honest and gets a pair of
-rounds. Replicas whose ledgers lag can disagree on the leader until they catch up, and
-those rounds time out.
+signers, and excluding at most f leaves f+1 candidates, so one is honest. While commits
+stall the candidates stay fixed and the hashed pick moves across them pair by pair, so
+it reaches the honest one. Its pair gives two consecutive rounds with an agreed honest
+leader, which is what Lemma 9 asks after GST for its first block to be globally
+direct-committed.
+Replicas commit it locally only once a later leader proposes over the certificate, and
+Property 4 asks for a third agreed honest leader for that. Replicas whose ledgers lag
+can disagree on the leader until they catch up, and those rounds time out. They catch
+up by fetching below the certificates that still reach them (=core.go:fetchCertified=).
 - Requirements: t-leader-utilization, liveness, t-chain-quality. Reputation is a
   deterministic function of committed history, so after GST replicas disagree on a
   leader only a small number of times.
