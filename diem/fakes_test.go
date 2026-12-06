@@ -3,6 +3,8 @@ package diem
 import (
 	"bytes"
 	"time"
+
+	"github.com/DanyGoT/diembft/proto/diempb"
 )
 
 // testSigner is a stand-in for real crypto: a signature is the signed digest
@@ -37,15 +39,17 @@ func verifyEach(verify func(uint32, []byte, []byte) bool, signers []uint32, dige
 }
 
 // fifoPool is a MemPool handing out at most batch queued transactions per
-// proposal, oldest first.
+// proposal, oldest first. It records the last branch it was asked about.
 type fifoPool struct {
-	q     [][]byte
-	batch int
+	q      [][]byte
+	batch  int
+	branch []*diempb.Block
 }
 
 func (p *fifoPool) Add(txn []byte) { p.q = append(p.q, txn) }
 
-func (p *fifoPool) GetTransactions() [][]byte {
+func (p *fifoPool) GetTransactions(branch []*diempb.Block) [][]byte {
+	p.branch = branch
 	n := min(p.batch, len(p.q))
 	out := p.q[:n:n]
 	p.q = p.q[n:]

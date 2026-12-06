@@ -38,8 +38,12 @@ type Crypto interface {
 // MemPool is the paper's MemPool module (3.6). GetTransactions runs under
 // Config.Lock and must not block. An empty result still produces a block,
 // since the pipeline is what commits the blocks below it.
+//
+// branch is the uncommitted blocks the proposal extends, newest first, so that
+// a pool every replica proposes from can leave out what is already on them.
+// The paper's get_transactions takes no argument.
 type MemPool interface {
-	GetTransactions() [][]byte
+	GetTransactions(branch []*diempb.Block) [][]byte
 }
 
 // Clock is the time source. The deterministic harness supplies a fake one.
