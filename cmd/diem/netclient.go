@@ -26,6 +26,11 @@ import (
 // not committed by then is a failed op, and the client moves on to its next.
 const defaultCallTimeout = 10 * time.Second
 
+// readyTimeout bounds a client's wait for every replica to answer. It is
+// longer than a replica's own start timeout, so a client outwaits a slow
+// start rather than give up first.
+const readyTimeout = time.Minute
+
 // failPause is how long a client waits after a failed call. A call fails at
 // once while its connections are down, and a client that retried at once
 // would spin through thousands of failed ops.
@@ -56,7 +61,10 @@ func (o *options) runClient(addrs []string, n int) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	if err := c.Ready(ctx); err != nil {
+	rctx, rcancel := context.WithTimeout(ctx, readyTimeout)
+	err = c.Ready(rctx)
+	rcancel()
+	if err != nil {
 		return err
 	}
 	if d := o.std.Duration; d > 0 {
@@ -77,6 +85,9 @@ func (o *options) runClient(addrs []string, n int) error {
 	}
 	wg.Wait()
 	res := m.Finish()
+	dctx, dcancel := context.WithTimeout(context.Background(), cmp.Or(o.std.CallTimeout, defaultCallTimeout))
+	c.Done(dctx, base)
+	dcancel()
 	_, _ = fmt.Fprintf(os.Stderr, "client: %d ops, %d failed\n", res.GetTotalOps(), res.GetFailedOps())
 	if o.std.Output == "" {
 		return nil

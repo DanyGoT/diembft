@@ -66,6 +66,9 @@ type Config struct {
 	// round-robin.
 	Reputation bool
 
+	// ClientDone, if set, hears each network client that says it is done.
+	ClientDone func(client uint64)
+
 	// StateFile, if set, keeps the safety counters across restarts: New loads
 	// them from it, and every vote or timeout that raises them saves them there
 	// first. Empty keeps them in memory, and a restarted replica can then vote
@@ -164,6 +167,8 @@ func New(cfg Config) (*Replica, error) {
 		Verifier: diem.NewVerifier(signer, diem.QuorumSize(len(validators))),
 		Network:  cfg.Network,
 		Submit:   r.submit,
+		Started:  r.started,
+		Done:     cfg.ClientDone,
 	})
 	r.core = diem.New(diem.Config{
 		ID:         cfg.ID,

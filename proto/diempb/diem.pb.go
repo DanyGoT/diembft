@@ -1531,6 +1531,63 @@ func (b0 CommitProof_builder) Build() *CommitProof {
 	return m0
 }
 
+type ClientDone struct {
+	state             protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Client uint64                 `protobuf:"varint,1,opt,name=client"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ClientDone) Reset() {
+	*x = ClientDone{}
+	mi := &file_proto_diempb_diem_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientDone) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientDone) ProtoMessage() {}
+
+func (x *ClientDone) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_diempb_diem_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ClientDone) GetClient() uint64 {
+	if x != nil {
+		return x.xxx_hidden_Client
+	}
+	return 0
+}
+
+func (x *ClientDone) SetClient(v uint64) {
+	x.xxx_hidden_Client = v
+}
+
+type ClientDone_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Client uint64
+}
+
+func (b0 ClientDone_builder) Build() *ClientDone {
+	m0 := &ClientDone{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Client = b.Client
+	return m0
+}
+
 var File_proto_diempb_diem_proto protoreflect.FileDescriptor
 
 const file_proto_diempb_diem_proto_rawDesc = "" +
@@ -1600,19 +1657,23 @@ const file_proto_diempb_diem_proto_rawDesc = "" +
 	"\apayload\x18\x03 \x01(\fR\apayload\"X\n" +
 	"\vCommitProof\x12%\n" +
 	"\x06blocks\x18\x01 \x03(\v2\r.diempb.BlockR\x06blocks\x12\"\n" +
-	"\x02qc\x18\x02 \x01(\v2\x12.diempb.QuorumCertR\x02qc2\xb0\x02\n" +
+	"\x02qc\x18\x02 \x01(\v2\x12.diempb.QuorumCertR\x02qc\"$\n" +
+	"\n" +
+	"ClientDone\x12\x16\n" +
+	"\x06client\x18\x01 \x01(\x04R\x06client2\xb0\x02\n" +
 	"\x04Diem\x12=\n" +
 	"\bProposal\x12\x13.diempb.ProposalMsg\x1a\x16.google.protobuf.Empty\"\x04\x98\xb5\x18\x01\x125\n" +
 	"\x04Vote\x12\x0f.diempb.VoteMsg\x1a\x16.google.protobuf.Empty\"\x04\x90\xb5\x18\x01\x12;\n" +
 	"\aTimeout\x12\x12.diempb.TimeoutMsg\x1a\x16.google.protobuf.Empty\"\x04\x98\xb5\x18\x01\x126\n" +
 	"\fRequestBlock\x12\x11.diempb.BlockHash\x1a\r.diempb.Block\"\x04\xa0\xb5\x18\x01\x12=\n" +
-	"\x05Ready\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x04\xa0\xb5\x18\x012\xb8\x01\n" +
+	"\x05Ready\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x04\xa0\xb5\x18\x012\xf2\x01\n" +
 	"\x06Client\x124\n" +
 	"\x06Submit\x12\x0f.diempb.Command\x1a\x13.diempb.CommitProof\"\x04\xa0\xb5\x18\x01\x12:\n" +
 	"\tSubmitAck\x12\x0f.diempb.Command\x1a\x16.google.protobuf.Empty\"\x04\xa0\xb5\x18\x01\x12<\n" +
-	"\x04Ping\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x04\xa0\xb5\x18\x01B.Z'github.com/DanyGoT/diembft/proto/diempb\x92\x03\x02\b\x02b\beditionsp\xe9\a"
+	"\x04Ping\x12\x16.google.protobuf.Empty\x1a\x16.google.protobuf.Empty\"\x04\xa0\xb5\x18\x01\x128\n" +
+	"\x04Done\x12\x12.diempb.ClientDone\x1a\x16.google.protobuf.Empty\"\x04\xa0\xb5\x18\x01B.Z'github.com/DanyGoT/diembft/proto/diempb\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
-var file_proto_diempb_diem_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_proto_diempb_diem_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_proto_diempb_diem_proto_goTypes = []any{
 	(*Signature)(nil),        // 0: diempb.Signature
 	(*VoteInfo)(nil),         // 1: diempb.VoteInfo
@@ -1628,7 +1689,8 @@ var file_proto_diempb_diem_proto_goTypes = []any{
 	(*TimeoutMsg)(nil),       // 11: diempb.TimeoutMsg
 	(*Command)(nil),          // 12: diempb.Command
 	(*CommitProof)(nil),      // 13: diempb.CommitProof
-	(*emptypb.Empty)(nil),    // 14: google.protobuf.Empty
+	(*ClientDone)(nil),       // 14: diempb.ClientDone
+	(*emptypb.Empty)(nil),    // 15: google.protobuf.Empty
 }
 var file_proto_diempb_diem_proto_depIdxs = []int32{
 	1,  // 0: diempb.QuorumCert.vote_info:type_name -> diempb.VoteInfo
@@ -1657,20 +1719,22 @@ var file_proto_diempb_diem_proto_depIdxs = []int32{
 	8,  // 23: diempb.Diem.Vote:input_type -> diempb.VoteMsg
 	11, // 24: diempb.Diem.Timeout:input_type -> diempb.TimeoutMsg
 	10, // 25: diempb.Diem.RequestBlock:input_type -> diempb.BlockHash
-	14, // 26: diempb.Diem.Ready:input_type -> google.protobuf.Empty
+	15, // 26: diempb.Diem.Ready:input_type -> google.protobuf.Empty
 	12, // 27: diempb.Client.Submit:input_type -> diempb.Command
 	12, // 28: diempb.Client.SubmitAck:input_type -> diempb.Command
-	14, // 29: diempb.Client.Ping:input_type -> google.protobuf.Empty
-	14, // 30: diempb.Diem.Proposal:output_type -> google.protobuf.Empty
-	14, // 31: diempb.Diem.Vote:output_type -> google.protobuf.Empty
-	14, // 32: diempb.Diem.Timeout:output_type -> google.protobuf.Empty
-	6,  // 33: diempb.Diem.RequestBlock:output_type -> diempb.Block
-	14, // 34: diempb.Diem.Ready:output_type -> google.protobuf.Empty
-	13, // 35: diempb.Client.Submit:output_type -> diempb.CommitProof
-	14, // 36: diempb.Client.SubmitAck:output_type -> google.protobuf.Empty
-	14, // 37: diempb.Client.Ping:output_type -> google.protobuf.Empty
-	30, // [30:38] is the sub-list for method output_type
-	22, // [22:30] is the sub-list for method input_type
+	15, // 29: diempb.Client.Ping:input_type -> google.protobuf.Empty
+	14, // 30: diempb.Client.Done:input_type -> diempb.ClientDone
+	15, // 31: diempb.Diem.Proposal:output_type -> google.protobuf.Empty
+	15, // 32: diempb.Diem.Vote:output_type -> google.protobuf.Empty
+	15, // 33: diempb.Diem.Timeout:output_type -> google.protobuf.Empty
+	6,  // 34: diempb.Diem.RequestBlock:output_type -> diempb.Block
+	15, // 35: diempb.Diem.Ready:output_type -> google.protobuf.Empty
+	13, // 36: diempb.Client.Submit:output_type -> diempb.CommitProof
+	15, // 37: diempb.Client.SubmitAck:output_type -> google.protobuf.Empty
+	15, // 38: diempb.Client.Ping:output_type -> google.protobuf.Empty
+	15, // 39: diempb.Client.Done:output_type -> google.protobuf.Empty
+	31, // [31:40] is the sub-list for method output_type
+	22, // [22:31] is the sub-list for method input_type
 	22, // [22:22] is the sub-list for extension type_name
 	22, // [22:22] is the sub-list for extension extendee
 	0,  // [0:22] is the sub-list for field type_name
@@ -1687,7 +1751,7 @@ func file_proto_diempb_diem_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_diempb_diem_proto_rawDesc), len(file_proto_diempb_diem_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

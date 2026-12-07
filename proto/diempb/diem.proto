@@ -165,8 +165,19 @@ service Client {
     option (gorums.quorumcall) = true;
   }
 
-  // An empty round trip, the network floor under Submit.
+  // An empty round trip, the network floor under Submit. A replica answers
+  // only once consensus has started.
   rpc Ping(google.protobuf.Empty) returns (google.protobuf.Empty) {
     option (gorums.quorumcall) = true;
   }
+
+  // The client is done. Replicas that run for a set of clients stop once
+  // every one of them has said so.
+  rpc Done(ClientDone) returns (google.protobuf.Empty) {
+    option (gorums.quorumcall) = true;
+  }
+}
+
+message ClientDone {
+  uint64 client = 1;
 }

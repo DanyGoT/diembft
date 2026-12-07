@@ -105,7 +105,9 @@ func (h *handler) Ready(ctx gorums.ServerContext, _ *emptypb.Empty) (*emptypb.Em
 // once, so the commands that one client connection carries wait for their
 // commits side by side, not one after another.
 type clientHandler struct {
-	submit func(context.Context, *diempb.Command) (*diempb.CommitProof, error)
+	submit  func(context.Context, *diempb.Command) (*diempb.CommitProof, error)
+	started <-chan struct{}
+	done    func(client uint64)
 }
 
 var _ diempb.ClientServer = clientHandler{}
@@ -123,7 +125,20 @@ func (h clientHandler) SubmitAck(ctx gorums.ServerContext, in *diempb.Command) (
 	return &emptypb.Empty{}, nil
 }
 
-func (clientHandler) Ping(gorums.ServerContext, *emptypb.Empty) (*emptypb.Empty, error) {
+// Ping answers once consensus has started.
+func (h clientHandler) Ping(ctx gorums.ServerContext, _ *emptypb.Empty) (*emptypb.Empty, error) {
+	select {
+	case <-h.started:
+		return &emptypb.Empty{}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (h clientHandler) Done(_ gorums.ServerContext, in *diempb.ClientDone) (*emptypb.Empty, error) {
+	if h.done != nil {
+		h.done(in.GetClient())
+	}
 	return &emptypb.Empty{}, nil
 }
 

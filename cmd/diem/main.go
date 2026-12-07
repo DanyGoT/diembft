@@ -26,7 +26,8 @@
 // sweep starts the same command on every host, so -clients K picks the roles
 // by position instead: the last K entries of -remotes run as -client does,
 // against the replicas before them, and those replicas run no clients of
-// their own.
+// their own. A client starts once every replica runs consensus, and the
+// replicas stop once every client is done.
 //
 // -fault-kill-after crashes replica -fault-replica that long after its first
 // round, the point -time also counts from, so the wait for peers is not in it.
@@ -199,7 +200,7 @@ func (o *options) runLocal(n int) error {
 		return err
 	}
 	defer stop()
-	return o.runAll(n, reps, target)
+	return o.runAll(n, reps, target, nil)
 }
 
 // localCluster builds the n replicas of runLocal; stop shuts their servers.
@@ -301,21 +302,63 @@ func (o *options) runOne() error {
 	for i, addr := range addrs {
 		peers[uint32(i+1)] = addr
 	}
+	// With -clients the replicas outlive their clients: they stop once every
+	// client is done. A client may wait readyTimeout to start, so -time past
+	// that is only a fallback, and reaching it fails the run.
+	measure := o.std.Options()
+	var clientsDone chan struct{}
+	var onDone func(uint64)
+	if o.netClients > 0 {
+		if measure.Duration > 0 {
+			measure.Duration += readyTimeout
+		}
+		clientsDone = make(chan struct{})
+		onDone = doneAfter(o.netClients, clientsDone)
+	}
 	r, err := replica.New(replica.Config{
 		ID: id, Peers: peers, Listen: self, TLS: tlsConfig,
 		Key: priv, Keys: pubs,
 		Batch:         o.batch,
 		RoundTimeout:  o.viewDuration,
 		Reputation:    o.reputation,
-		Measure:       o.std.Options(),
+		Measure:       measure,
 		DialOptions:   o.dialOptions(),
 		ServerOptions: o.serverOptions(),
 		StateFile:     o.state,
+		ClientDone:    onDone,
 	})
 	if err != nil {
 		return err
 	}
-	return o.runAll(len(addrs), []*replica.Replica{r}, target)
+	if err := o.runAll(len(addrs), []*replica.Replica{r}, target, clientsDone); err != nil {
+		return err
+	}
+	if clientsDone != nil {
+		select {
+		case <-clientsDone:
+		default:
+			return fmt.Errorf("stopped at the fallback with fewer than %d clients done", o.netClients)
+		}
+	}
+	return nil
+}
+
+// doneAfter returns a callback that closes ch once k distinct clients have
+// called it.
+func doneAfter(k int, ch chan struct{}) func(client uint64) {
+	var mu sync.Mutex
+	seen := make(map[uint64]bool, k)
+	return func(client uint64) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(seen) == k || seen[client] {
+			return
+		}
+		seen[client] = true
+		if len(seen) == k {
+			close(ch)
+		}
+	}
 }
 
 // role splits -remotes into the replicas, which come first in ID order, and
@@ -342,13 +385,13 @@ func (o *options) role() ([]string, uint32, error) {
 }
 
 // runAll runs reps, this process's share of an n-replica cluster, and their
-// clients for -time from its first round, or until the process is interrupted,
-// then reports what each committed. Replica target, if it is here, stops -fault-kill-after past
+// clients for -time from its first round, until until is closed, or until the
+// process is interrupted, then reports what each committed. Replica target, if it is here, stops -fault-kill-after past
 // its first round, so neither counts the wait for peers.
 // A replica that fails, for example because not every replica was ready within
 // the start timeout, stops the others and fails the run, and nothing is
 // reported.
-func (o *options) runAll(n int, reps []*replica.Replica, target uint32) error {
+func (o *options) runAll(n int, reps []*replica.Replica, target uint32, until <-chan struct{}) error {
 	root, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
@@ -363,6 +406,15 @@ func (o *options) runAll(n int, reps []*replica.Replica, target uint32) error {
 				select {
 				case <-r.Started():
 					fault = o.armFault(stop)
+				case <-ctx.Done():
+				}
+			})
+		}
+		if until != nil {
+			wg.Go(func() {
+				select {
+				case <-until:
+					stop()
 				case <-ctx.Done():
 				}
 			})

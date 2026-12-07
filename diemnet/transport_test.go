@@ -979,8 +979,10 @@ func TestClientReadyWaitsForReplicas(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Close)
+	started := make(chan struct{})
+	close(started)
 	srv := gorums.NewServer()
-	diempb.RegisterClientServer(srv, clientHandler{})
+	diempb.RegisterClientServer(srv, clientHandler{started: started})
 	t.Cleanup(srv.Stop)
 	time.AfterFunc(200*time.Millisecond, func() { _ = srv.Serve(l) })
 
@@ -988,5 +990,37 @@ func TestClientReadyWaitsForReplicas(t *testing.T) {
 	defer cancel()
 	if err := c.Ready(ctx); err != nil {
 		t.Fatalf("Ready = %v, want it to wait for the replica", err)
+	}
+}
+
+// TestClientReadyWaitsForStart pins that a replica answers Ping only once
+// consensus has started, so Ready does not pass on a replica that merely
+// listens.
+func TestClientReadyWaitsForStart(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	srv := gorums.NewServer()
+	diempb.RegisterClientServer(srv, clientHandler{started: started})
+	t.Cleanup(srv.Stop)
+	go func() { _ = srv.Serve(l) }()
+	c, err := Dial(map[uint32]string{1: l.Addr().String()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := c.Ready(ctx); err == nil {
+		t.Fatal("Ready passed before the replica started")
+	}
+	close(started)
+	ctx, cancel = context.WithTimeout(t.Context(), recvTimeout)
+	defer cancel()
+	if err := c.Ready(ctx); err != nil {
+		t.Fatalf("Ready after start = %v", err)
 	}
 }
