@@ -92,9 +92,11 @@ load() { run load -n 4 -payload 128,1024,4096 -workers 1,16,256 -reps 3 -duratio
 rate() { run rate -n 4 -payload 1024 -workers 256 -rate 500,2000,8000,0 -reps 3 -duration 20s; }
 
 # Where the network-client commands keep the key set and the safety counters
-# on each VM.
-keys=/tmp/diem-keys
-state=/tmp/diem-state
+# on each VM. The VMs are shared, so the paths carry the name ssh logs in
+# with, as sweep's own /tmp/sweep-$USER does.
+user=$(ssh -G "${hosts[0]}" 2>/dev/null | awk '$1 == "user" {print $2}')
+keys=/tmp/diem-keys-$user
+state=/tmp/diem-state-$user
 
 # each CMD [FILE]: run CMD on every VM, with FILE as its input, and fail if
 # it failed on any once all are done.
