@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,10 +48,31 @@ func TestReport(t *testing.T) {
 			if tt.wantErr != "" && (err == nil || err.Error() != tt.wantErr) {
 				t.Fatalf("report() = %v, want %q", err, tt.wantErr)
 			}
-			if got := strings.Count(out.String(), "replica "); got != len(sums) {
+			if got := strings.Count(out.String(), ": committed "); got != len(sums) {
 				t.Errorf("report printed %d replica lines, want %d:\n%s", got, len(sums), out.String())
 			}
 		})
+	}
+}
+
+// TestChainLine pins the heights a replica prints for the cross-process
+// check: every 100th, and the last 16, here 190 to 205.
+func TestChainLine(t *testing.T) {
+	ids := make([]string, 205)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("block%04d", i+1)
+	}
+	got := chainLine(summary{id: 3, log: chain(ids...)})
+	fields := strings.Fields(got)
+	if strings.Join(fields[:2], " ") != "replica 3" || fields[2] != "chain:" {
+		t.Fatalf("chainLine = %q, want it to start with \"replica 3 chain:\"", got)
+	}
+	want := []string{fmt.Sprintf("100=%x", "block010")}
+	for h := 190; h <= 205; h++ {
+		want = append(want, fmt.Sprintf("%d=%x", h, fmt.Sprintf("block%04d", h)[:8]))
+	}
+	if strings.Join(fields[3:], " ") != strings.Join(want, " ") {
+		t.Errorf("chainLine = %q,\nwant pairs %q", got, want)
 	}
 }
 
