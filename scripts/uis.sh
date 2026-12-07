@@ -38,7 +38,7 @@
 #   plot DIR    render the report for one collected run directory under $OUT
 #   agree DIR R check that the R replicas of every run in DIR committed the
 #               same chain, from the height=id pairs each prints
-#   all         check, smoke, scale, load and rate, back to back
+#   all         check, smoke, scale, load and rate, back to back and attached
 #
 # The relab/hotstuff comparison keeps its own runner (e5.sh on the
 # docs/v1.2-experiments branch); it is not a diem binary sweep can drive.
@@ -87,7 +87,7 @@ run() {
 # -workers is diem's clients per replica, each with one command in flight; a
 # block carries at most diem's default -batch of 64. Payload 0 sends empty
 # commands; only -workers 0 proposes empty blocks.
-scale() { run scale -detach -n 4,7,10,13 -payload 0,1024 -workers 64 -reps 3 -duration 20s; }
+scale() { run scale -n 4,7,10,13 -payload 0,1024 -workers 64 -reps 3 -duration 20s "$@"; }
 load() { run load -n 4 -payload 128,1024,4096 -workers 1,16,256 -reps 3 -duration 20s; }
 rate() { run rate -n 4 -payload 1024 -workers 256 -rate 500,2000,8000,0 -reps 3 -duration 20s; }
 
@@ -226,7 +226,7 @@ EOF
     ;;
 check) build && sweep -hosts "$hostlist" -check ;;
 smoke) build && run smoke -n 4 -duration 10s ;;
-scale) build && scale ;;
+scale) build && scale -detach ;;
 load) build && load ;;
 rate) build && rate ;;
 long) build && run long -n 4 -duration 10m -detach ;;
@@ -243,6 +243,7 @@ all)
     build
     sweep -hosts "$hostlist" -check
     run smoke -n 4 -duration 10s
+    # attached, as a detached sweep would still run when load starts
     scale
     load
     rate
