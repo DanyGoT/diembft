@@ -23,6 +23,11 @@
 // reply: the network's share of that latency. Run the replicas with -workers 0
 // to measure only these clients.
 //
+// sweep starts the same command on every host, so -clients K picks the roles
+// by position instead: the last K entries of -remotes run as -client does,
+// against the replicas before them, and those replicas run no clients of
+// their own.
+//
 // -fault-kill-after crashes replica -fault-replica that long after its first
 // round, the point -time also counts from, so the wait for peers is not in it.
 // Through sweep, pass both in -extra-args, for example
@@ -72,6 +77,7 @@ type options struct {
 	reputation     bool
 	state          string
 	client, ping   bool
+	netClients     int
 	ack            bool
 }
 
@@ -89,6 +95,7 @@ func newOptions(fs *flag.FlagSet) *options {
 	fs.UintVar(&o.recvBuffer, "recv-buffer", 0, "Gorums receive queue capacity per stream; 0 picks Gorums' default")
 	fs.StringVar(&o.state, "state", "", "file that keeps this replica's safety counters across restarts; without it a restarted replica can vote twice in a round; not with -local")
 	fs.BoolVar(&o.client, "client", false, "run -workers network clients against the replicas in -remotes instead of a replica")
+	fs.IntVar(&o.netClients, "clients", 0, "run the last N entries of -remotes as network clients, as -client does, against the replicas before them, which then run no clients of their own")
 	fs.BoolVar(&o.ping, "ping", false, "with -client, time empty calls instead of commands")
 	fs.BoolVar(&o.ack, "ack", false, "with -client, wait for f+1 replicas to answer instead of checking a commit proof")
 	fs.BoolVar(&o.reputation, "reputation", false, "elect leaders by reputation from committed history instead of round-robin")
@@ -131,11 +138,18 @@ func run(args []string) (err error) {
 	}
 	defer func() { err = errors.Join(err, stop()) }()
 
+	if o.netClients != 0 && (o.client || o.local > 0) {
+		return errors.New("-clients picks roles from -remotes, so not with -client or -local")
+	}
 	switch {
 	case o.genKeys:
 		return o.writeKeys()
 	case o.client:
-		return o.runClient()
+		addrs, err := o.addresses()
+		if err != nil {
+			return err
+		}
+		return o.runClient(addrs, len(addrs))
 	case o.local > 0:
 		return o.runLocal(o.local)
 	case o.std.Self != "":
@@ -260,19 +274,17 @@ func (o *options) replicaTLS(id uint32, key *ecdsa.PrivateKey, n int) (*tls.Conf
 	return diemcrypto.TLSConfig(id, key, certs)
 }
 
-// runOne runs this process's single replica. -remotes lists every replica in ID
-// order, so a replica's position in that list is its ID.
+// runOne runs this process's single replica, or with -clients one of the
+// network clients.
 func (o *options) runOne() error {
-	addrs, err := o.addresses()
+	addrs, id, err := o.role()
 	if err != nil {
 		return err
 	}
-	self := strings.TrimSpace(o.std.Self)
-	idx := slices.Index(addrs, self)
-	if idx < 0 {
-		return fmt.Errorf("-self %q does not appear in -remotes", self)
+	if id == 0 {
+		return o.runClient(addrs, len(addrs)+o.netClients)
 	}
-	id := uint32(idx + 1)
+	self := strings.TrimSpace(o.std.Self)
 	target, err := o.faultTarget(len(addrs))
 	if err != nil {
 		return err
@@ -306,6 +318,29 @@ func (o *options) runOne() error {
 	return o.runAll(len(addrs), []*replica.Replica{r}, target)
 }
 
+// role splits -remotes into the replicas, which come first in ID order, and
+// the last -clients entries, the network clients. It returns the replicas'
+// addresses and -self's replica ID, which is its position, or 0 for a client.
+func (o *options) role() ([]string, uint32, error) {
+	addrs, err := o.addresses()
+	if err != nil {
+		return nil, 0, err
+	}
+	self := strings.TrimSpace(o.std.Self)
+	idx := slices.Index(addrs, self)
+	if idx < 0 {
+		return nil, 0, fmt.Errorf("-self %q does not appear in -remotes", self)
+	}
+	if o.netClients < 0 || o.netClients >= len(addrs) {
+		return nil, 0, fmt.Errorf("-clients %d leaves no replica among the %d entries in -remotes", o.netClients, len(addrs))
+	}
+	replicas := addrs[:len(addrs)-o.netClients]
+	if idx >= len(replicas) {
+		return replicas, 0, nil
+	}
+	return replicas, uint32(idx + 1), nil
+}
+
 // runAll runs reps, this process's share of an n-replica cluster, and their
 // clients for -time from its first round, or until the process is interrupted,
 // then reports what each committed. Replica target, if it is here, stops -fault-kill-after past
@@ -332,7 +367,9 @@ func (o *options) runAll(n int, reps []*replica.Replica, target uint32) error {
 				}
 			})
 		}
-		wg.Go(func() { o.clients(ctx, r, 0) })
+		if o.netClients == 0 {
+			wg.Go(func() { o.clients(ctx, r, 0) })
+		}
 		wg.Go(func() {
 			defer stop()
 			if err := r.Run(ctx); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
