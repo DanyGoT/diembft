@@ -118,13 +118,16 @@ rpc Ready(Empty)            returns (Empty) { option (gorums.quorumcall) = true;
 =Client= is for clients:
 
 #+begin_example protobuf
-rpc Submit(Command) returns (CommitProof) { option (gorums.quorumcall) = true; }
-rpc Ping(Empty)     returns (Empty)       { option (gorums.quorumcall) = true; }
+rpc Submit(Command)    returns (CommitProof) { option (gorums.quorumcall) = true; }
+rpc SubmitAck(Command) returns (Empty)       { option (gorums.quorumcall) = true; }
+rpc Ping(Empty)        returns (Empty)       { option (gorums.quorumcall) = true; }
 #+end_example
 
 A client sends =Submit= to every replica and takes the first reply whose proof
 checks out (=verify.go:VerifyCommit=), as block sync does, so it trusts no
-single replica. Every replica pools the command and may propose it, and a
+single replica. =SubmitAck= drops the proof: a replica answers once the
+command has committed, and the client returns at f+1 answers
+(=diemnet/client.go:SubmitAck=). Every replica pools the command and may propose it, and a
 leader leaves out what the branch it extends already carries
 (=replica/pool.go:GetTransactions=), so it rides in one committed block.
 
