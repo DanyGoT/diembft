@@ -17,6 +17,8 @@ Prerequisites:
   pins. Set =GORUMS= to its path.
 - Typst, which =scripts/uis.sh plot= needs to compile the report to PDF. The
   dev shell (=nix develop=) has it.
+- jq, which the network-client commands need to read sweep's run manifests.
+  The dev shell has it too.
 - SSH to the VMs through the UiS jump host. Add this to =~/.ssh/config=, with
   your UiS username; =UIS_USER=<username> scripts/uis.sh ssh-config= prints it:
   #+begin_example
