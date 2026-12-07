@@ -104,17 +104,17 @@ each() {
 }
 
 # staged CMD...: run CMD with a fresh key set for ${#hosts[@]} replicas on
-# every VM, and remove it and the counters afterwards.
+# every VM. The keys and the counters come off the VMs when the script exits,
+# on a failure or an interrupt too. CMD runs under set -e, so its first
+# failing point ends the suite.
 staged() {
-    local tmp rc=0
-    tmp=$(mktemp -d)
-    "$bin" -gen-keys -keys "$tmp/keys" -local "${#hosts[@]}" &&
-        tar -cf "$tmp/keys.tar" -C "$tmp/keys" . &&
-        each "rm -rf $keys $state && mkdir -p $keys && tar -xf - -C $keys" "$tmp/keys.tar" &&
-        "$@" || rc=$?
-    each "rm -rf $keys $state" || rc=1
-    rm -rf "$tmp"
-    return $rc
+    stage=$(mktemp -d)
+    trap 'each "rm -rf $keys $state"; rm -rf "$stage"' EXIT
+    trap 'exit 130' INT TERM
+    "$bin" -gen-keys -keys "$stage/keys" -local "${#hosts[@]}"
+    tar -cf "$stage/keys.tar" -C "$stage/keys" .
+    each "rm -rf $keys $state && mkdir -p $keys && tar -xf - -C $keys" "$stage/keys.tar"
+    "$@"
 }
 
 # netrun LABEL N K ARGS...: N replicas and K network-client VMs, one sweep,
