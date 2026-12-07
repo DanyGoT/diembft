@@ -30,7 +30,8 @@ func freeAddrs(t *testing.T, n int) []string {
 // TestReplicasWaitForClients runs four replicas and two -clients clients on
 // loopback, the second client started late, as sweep's ssh launches can be.
 // Its window then ends after the replicas' own -time, so replicas that did not
-// wait for every client to be done would fail its last calls.
+// wait for every client to be done would fail its last calls. Only the
+// clients write a result.
 func TestReplicasWaitForClients(t *testing.T) {
 	const replicas, clients = 4, 2
 	const late = 700 * time.Millisecond
@@ -39,13 +40,10 @@ func TestReplicasWaitForClients(t *testing.T) {
 	errs := make(chan error, len(addrs))
 	for i, addr := range addrs {
 		args := []string{"-self", addr, "-remotes", strings.Join(addrs, ","), "-clients", fmt.Sprint(clients),
-			"-insecure-seeded-keys", "-ack", "-workers", "2", "-time", "1s"}
+			"-insecure-seeded-keys", "-ack", "-workers", "2", "-time", "1s", "-output", filepath.Join(dir, fmt.Sprintf("%d.binpb", i))}
 		var delay time.Duration
-		if i >= replicas {
-			args = append(args, "-output", filepath.Join(dir, fmt.Sprintf("c%d.binpb", i)))
-			if i == len(addrs)-1 {
-				delay = late
-			}
+		if i == len(addrs)-1 {
+			delay = late
 		}
 		o, _ := parse(t, args...)
 		go func() {
@@ -59,8 +57,13 @@ func TestReplicasWaitForClients(t *testing.T) {
 		}
 	}
 
+	for i := range replicas {
+		if _, err := os.Stat(filepath.Join(dir, fmt.Sprintf("%d.binpb", i))); err == nil {
+			t.Errorf("replica %d wrote a result", i+1)
+		}
+	}
 	for i := replicas; i < len(addrs); i++ {
-		data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("c%d.binpb", i)))
+		data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("%d.binpb", i)))
 		if err != nil {
 			t.Fatal(err)
 		}
