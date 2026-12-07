@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
 # uis.sh — run DiemBFT on the UiS VMs (pitter1-15) through Gorums' benchkit
-# sweep, one replica per VM. sweep hands each node -self/-remotes; with
-# -insecure-seeded-keys and no -keys the replicas derive the same seeded key
-# set, so nothing but the binary is shipped.
+# sweep, one process per VM. sweep hands each node -self/-remotes.
+#
+# The in-process commands (smoke, scale, load, rate, long) run a replica per VM
+# with its clients inside it. With -insecure-seeded-keys and no -keys the
+# replicas derive the same seeded key set, so nothing but the binary is shipped.
+#
+# The network-client commands (net-smoke, net-scale, tls, state, crash) are
+# the report's: with -clients K the last K VMs run network clients against the
+# replicas on the others. A fresh key set is staged on every VM for each, and
+# TLS and safety-counter persistence are -benchmarks variants, so sweep
+# interleaves them. Each n is its own sweep, as the clients and their workers
+# change with n. They run attached from here, which leaves all 15 VMs to them,
+# and check afterwards that the replicas agree.
 #
 # Usage: scripts/uis.sh <command>
 #   ssh-config  print the ~/.ssh/config block sweep needs (needs UIS_USER)
@@ -13,17 +23,29 @@
 #   rate        n=4, 1 KiB commands, 256 clients, at 500/2000/8000/unthrottled per second
 #               scale, load and rate run 20s per point, 3 repetitions
 #   long        n=4 for 10 minutes, detached on a driver VM
+#   net-smoke   n=4 and 4 client VMs, 64 in flight, TLS, 10s
+#   net-scale   n=4,7,10,13 x payload 0/1024, 64n in flight
+#   tls         n=4, 512 in flight, payload 128/1024, TLS on and off
+#   state       n=4, 512 in flight, payload 128/1024, counters persisted or not
+#               net-scale, tls and state: 22s, 2s trimmed, 5 repetitions
+#   crash       n=4,7, 16n in flight, replica 1 crashed 10s in, 30s, 3 repetitions
+#               the network-client commands: 1 KiB commands unless swept,
+#               batch 64, -ack clients, 4 client VMs at n=4 and 2 above
 #   collect     fetch the results of the last detached run
 #   plot DIR    render the report for one collected run directory under $OUT
 #   agree DIR   check that the replicas of every run in DIR committed the same
 #               chain, from the height=id pairs each prints
 #   all         check, smoke, scale, load and rate, back to back
 #
+# The relab/hotstuff comparison keeps its own runner (e5.sh on the
+# docs/v1.2-experiments branch); it is not a diem binary sweep can drive.
+#
 # Environment:
-#   HOSTS    sweep host pattern (default 'pitter[1-15]'); scale needs 14 and long 5,
-#            because their driver sits out of the pool
-#   GORUMS   Gorums checkout holding benchkit (required by every command
-#            but ssh-config)
+#   HOSTS    the VMs, space-separated (default pitter1 ... pitter15); scale
+#            needs 14 and long 5, because their driver sits out of the pool,
+#            and net-scale needs 15
+#   GORUMS   Gorums tree holding benchkit, at the version go.mod pins
+#            (required by every command but ssh-config and agree)
 #   OUT      where results land (default <repo>/out/uis)
 #   UIS_USER your UiS username, for ssh-config only
 set -euo pipefail
@@ -33,7 +55,8 @@ export CGO_ENABLED=0
 
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 gorums=${GORUMS:-}
-hosts=${HOSTS:-pitter[1-15]}
+read -ra hosts <<<"${HOSTS:-$(echo pitter{1..15})}"
+hostlist=$(IFS=,; echo "${hosts[*]}")
 out=${OUT:-$repo/out/uis}
 bin=$repo/bin/diem-linux-amd64
 sweepbin=$repo/bin/sweep
@@ -54,16 +77,78 @@ sweep() {
 run() {
     local label=$1
     shift
-    sweep -hosts "$hosts" -binary "$bin" -benchmarks diem -outdir "$out" -sweep "$label" \
+    sweep -hosts "$hostlist" -binary "$bin" -benchmarks diem -outdir "$out" -sweep "$label" \
         -extra-args -insecure-seeded-keys "$@"
 }
 
 # -workers is diem's clients per replica, each with one command in flight; a
 # block carries at most diem's default -batch of 64. Payload 0 sends empty
 # commands; only -workers 0 proposes empty blocks.
-scale() { run scale -driver first -n 4,7,10,13 -payload 0,1024 -workers 64 -reps 3 -duration 20s; }
+scale() { run scale -detach -n 4,7,10,13 -payload 0,1024 -workers 64 -reps 3 -duration 20s; }
 load() { run load -n 4 -payload 128,1024,4096 -workers 1,16,256 -reps 3 -duration 20s; }
 rate() { run rate -n 4 -payload 1024 -workers 256 -rate 500,2000,8000,0 -reps 3 -duration 20s; }
+
+# Where the network-client commands keep the key set and the safety counters
+# on each VM.
+keys=/tmp/diem-keys
+state=/tmp/diem-state
+
+# each CMD [FILE]: run CMD on every VM, with FILE as its input.
+each() {
+    local h p pids=()
+    for h in "${hosts[@]}"; do
+        ssh "$h" "$1" <"${2:-/dev/null}" &
+        pids+=($!)
+    done
+    for p in "${pids[@]}"; do wait "$p" || return 1; done
+}
+
+# staged CMD...: run CMD with a fresh key set for ${#hosts[@]} replicas on
+# every VM, and remove it and the counters afterwards.
+staged() {
+    local tmp rc=0
+    tmp=$(mktemp -d)
+    "$bin" -gen-keys -keys "$tmp/keys" -local "${#hosts[@]}" &&
+        tar -cf "$tmp/keys.tar" -C "$tmp/keys" . &&
+        each "rm -rf $keys $state && mkdir -p $keys && tar -xf - -C $keys" "$tmp/keys.tar" &&
+        "$@" || rc=$?
+    each "rm -rf $keys $state" || rc=1
+    rm -rf "$tmp"
+    return $rc
+}
+
+# netrun LABEL N K ARGS...: N replicas and K network-client VMs, one sweep,
+# then the agreement check. $extra goes to every node.
+netrun() {
+    local label=$1 n=$2 k=$3
+    shift 3
+    sweep -hosts "$hostlist" -binary "$bin" -outdir "$out" -sweep "$label" -n $((n + k)) \
+        -extra-args "-clients $k -ack -keys $keys -state-fresh $state ${extra:-}" "$@" &&
+        agree "$(ls -td "$out/$label"* | head -1)"
+}
+
+# kfor N: client VMs for n replicas, as in the v1.5 runs.
+kfor() { if [ "$1" = 4 ]; then echo 4; else echo 2; fi; }
+
+points=(-reps 5 -duration 22s -trim 2s -interval 100ms)
+netsmoke() { netrun net-smoke 4 4 -benchmarks diem -workers 16 -payload 1024 -duration 10s; }
+netscale() {
+    local n k
+    for n in 4 7 10 13; do
+        k=$(kfor $n)
+        netrun net-scale-n$n $n $k -benchmarks diem -workers $((64 * n / k)) -payload 0,1024 "${points[@]}"
+    done
+}
+tls() { netrun tls 4 4 -benchmarks diem,diem-notls -workers 128 -payload 128,1024 "${points[@]}"; }
+state() { netrun state 4 4 -benchmarks diem,diem-state -workers 128 -payload 128,1024 "${points[@]}"; }
+crash() {
+    local n k extra="-fault-kill-after=10s -fault-replica=1"
+    for n in 4 7; do
+        k=$(kfor $n)
+        netrun crash-n$n $n $k -benchmarks diem -workers $((16 * n / k)) -payload 1024 \
+            -reps 3 -duration 30s -trim 2s -interval 100ms
+    done
+}
 
 # agree DIR: in every run log under DIR/logs, replicas that printed the same
 # height must print the same block id there, and some height must be printed
@@ -112,18 +197,23 @@ Host pitter*
   ProxyJump uis
 EOF
     ;;
-check) build && sweep -hosts "$hosts" -check ;;
+check) build && sweep -hosts "$hostlist" -check ;;
 smoke) build && run smoke -n 4 -duration 10s ;;
 scale) build && scale ;;
 load) build && load ;;
 rate) build && rate ;;
-long) build && run long -n 4 -duration 10m -driver first -detach ;;
+long) build && run long -n 4 -duration 10m -detach ;;
+net-smoke) build && staged netsmoke ;;
+net-scale) build && staged netscale ;;
+tls) build && staged tls ;;
+state) build && staged state ;;
+crash) build && staged crash ;;
 collect) build && sweep -outdir "$out" -collect ;;
 plot) build && sweep -plot "${2:?pass a run directory under $out}" ;;
 agree) agree "${2:-}" ;;
 all)
     build
-    sweep -hosts "$hosts" -check
+    sweep -hosts "$hostlist" -check
     run smoke -n 4 -duration 10s
     scale
     load

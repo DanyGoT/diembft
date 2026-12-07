@@ -13,7 +13,8 @@ in =out/uis=, which is not tracked.
 sweep in a Gorums checkout.
 
 Prerequisites:
-- Go, and a Gorums checkout that contains =benchkit/=. Set =GORUMS= to its path.
+- Go, and a Gorums tree that contains =benchkit/=, at the version =go.mod=
+  pins. Set =GORUMS= to its path.
 - Typst, which =scripts/uis.sh plot= needs to compile the report to PDF. The
   dev shell (=nix develop=) has it.
 - SSH to the VMs through the UiS jump host. Add this to =~/.ssh/config=, with
@@ -27,7 +28,8 @@ Prerequisites:
     User <username>
     ProxyJump uis
   #+end_example
-- Optionally =HOSTS= (default =pitter[1-15]=) and =OUT= (default =out/uis=).
+- Optionally =HOSTS= (default =pitter1= to =pitter15=, space-separated) and
+  =OUT= (default =out/uis=).
 
 #+begin_src sh
 scripts/uis.sh check
@@ -39,7 +41,7 @@ the jump host, clocks and ports. Fix whatever it reports before going on.
 =smoke= runs four replicas for ten seconds and answers one question: do they
 commit at all. Results land under =OUT=. =scripts/uis.sh= with no argument
 lists the other commands (=scale=, =load=, =rate=, =long=, =collect=,
-=plot=, =all=).
+=plot=, =all=, and the network-client ones below).
 
 Each diem replica runs sweep's =-workers= clients in its own process, each
 with one command of =-payload= bytes in flight, like the callers of other
@@ -47,3 +49,13 @@ benchkit programs. =-workers 0= proposes empty blocks.
 =-batch=, the most commands in one block, is not a sweep dimension: pass it in
 =-extra-args=. An op in diem's result files is a committed command, timed
 submit to commit.
+
+The report's numbers come from network clients on their own VMs instead:
+=net-smoke=, =net-scale=, =tls=, =state= and =crash=. With =-clients K= the last
+K VMs of a run are clients and the others replicas, so sweep's =N= counts both,
+and =-workers= and =-rate= are per client VM. Each command stages a fresh key
+set on every VM, runs one sweep per n attached from your machine (so all 15
+VMs serve), and then =scripts/uis.sh agree= checks that the replicas of every
+run committed the same chain. TLS on and off, and the safety counters kept or
+not, are the =-benchmarks= variants =diem=, =diem-notls=, =diem-state= and
+=diem-notls-state=, so their repetitions interleave.
