@@ -36,8 +36,8 @@
 #               like the commands above; ARGS go to sweep
 #   collect     fetch the results of the last detached run
 #   plot DIR    render the report for one collected run directory under $OUT
-#   agree DIR   check that the replicas of every run in DIR committed the same
-#               chain, from the height=id pairs each prints
+#   agree DIR R check that the R replicas of every run in DIR committed the
+#               same chain, from the height=id pairs each prints
 #   all         check, smoke, scale, load and rate, back to back
 #
 # The relab/hotstuff comparison keeps its own runner (e5.sh on the
@@ -123,14 +123,15 @@ staged() {
 }
 
 # netrun LABEL N K ARGS...: N replicas and K network-client VMs, one sweep,
-# then the completeness and agreement checks. $extra goes to every node.
+# then the completeness and agreement checks. $extra goes to every node, and
+# $down is how many replicas it crashes.
 netrun() {
     local label=$1 n=$2 k=$3
     shift 3
     sweep -hosts "$hostlist" -binary "$bin" -outdir "$out" -sweep "$label" -n $((n + k)) \
         -extra-args "-clients $k -ack -keys $keys -state-fresh $state ${extra:-}" "$@" &&
         complete "$out/$label" "$k" &&
-        agree "$out/$label"
+        agree "$out/$label" $((n - ${down:-0}))
 }
 
 # complete DIR K: every run sweep wrote to DIR succeeded, none came out
@@ -160,7 +161,7 @@ netscale() {
 tls() { netrun tls 4 4 -benchmarks diem,diem-notls -workers 128 -payload 128,1024 "${points[@]}"; }
 state() { netrun state 4 4 -benchmarks diem,diem-state -workers 128 -payload 128,1024 "${points[@]}"; }
 crash() {
-    local n k extra="-fault-kill-after=10s -fault-replica=1"
+    local n k extra="-fault-kill-after=10s -fault-replica=1" down=1
     for n in 4 7; do
         k=$(kfor $n)
         netrun crash-n$n $n $k -benchmarks diem -workers $((16 * n / k)) -payload 1024 \
@@ -168,35 +169,40 @@ crash() {
     done
 }
 
-# agree DIR: in every run log under DIR/logs, replicas that printed the same
-# height must print the same block id there, and the shortest replica's last
-# height must be printed by all of them. A block id hashes its parent's, so
-# that is agreement on every chain up to the shortest. Replicas print every
-# 64th height and their last 64, so this needs them to end within 64 heights
-# of each other.
+# agree DIR R: in every run log under DIR/logs, R replicas must print their
+# chain, and replicas that printed the same height must print the same block
+# id there. Replicas print every 64th height and their last 64, so when they
+# all end within 64 heights of each other, any two share the shorter one's
+# last height. A block id hashes its parent's, so that is agreement on every
+# chain up to the shorter one's end.
 agree() {
     local f bad=0
+    : "${2:?pass the number of replicas that should print a chain}"
     for f in "${1:?pass a run directory}"/logs/*.log; do
-        awk -v run="$(basename "$f" .log)" '
+        awk -v run="$(basename "$f" .log)" -v want="$2" '
             /replica [0-9]+ chain:/ {
                 n++
                 sub(/.*chain:/, "")
                 split($NF, last, "=")
                 if (n == 1 || last[1] + 0 < low) low = last[1] + 0
+                if (n == 1 || last[1] + 0 > high) high = last[1] + 0
                 for (i = 1; i <= NF; i++) {
                     split($i, p, "=")
                     if (!(p[1] in id)) id[p[1]] = p[2]
                     else if (id[p[1]] != p[2] && (!fork || p[1] + 0 < fork)) fork = p[1] + 0
-                    seen[p[1]]++
                 }
             }
             END {
+                if (n != want) {
+                    printf "%s: %d replicas printed a chain, want %d\n", run, n, want
+                    exit 1
+                }
                 if (fork) {
                     printf "%s: replicas disagree from height %d\n", run, fork
                     exit 1
                 }
-                if (n < 2 || seen[low] != n) {
-                    printf "%s: %d replicas, and not all of them printed the shortest one'\''s last height %d\n", run, n, low
+                if (low < 1 || high - low >= 64) {
+                    printf "%s: replicas end at heights %d to %d, which their chain lines cannot compare\n", run, low, high
                     exit 1
                 }
                 printf "%s: %d replicas agree up to height %d\n", run, n, low
@@ -232,7 +238,7 @@ crash) build && staged crash ;;
 net) build && staged netrun "${@:2}" ;;
 collect) build && sweep -outdir "$out" -collect ;;
 plot) build && sweep -plot "${2:?pass a run directory under $out}" ;;
-agree) agree "${2:-}" ;;
+agree) agree "${2:-}" "${3:-}" ;;
 all)
     build
     sweep -hosts "$hostlist" -check
