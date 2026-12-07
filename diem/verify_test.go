@@ -556,7 +556,9 @@ func TestVerifyTimeoutRejects(t *testing.T) {
 			m.GetTmoInfo().SetSig(signAs(m.GetTmoInfo().GetSender(), diempb.TimeoutDigest(9, 0)))
 		},
 		"high QC is forged": func(m *diempb.TimeoutMsg) {
-			m.GetTmoInfo().SetHighQc(bareQC(hashOf(0x99), 5))
+			// Same round as genesis, so the timeout stays well formed and its
+			// signature still covers it: only the certificate check can refuse it.
+			m.GetTmoInfo().SetHighQc(bareQC(hashOf(0x99), 0))
 		},
 	}
 	for name, break_ := range tamper {
