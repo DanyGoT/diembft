@@ -56,7 +56,8 @@ func TestReport(t *testing.T) {
 }
 
 // TestChainLine pins the heights a replica prints for the cross-process
-// check: every 100th, and the last 16, here 190 to 205.
+// check: every 64th, and the last 64, here 142 to 205. A replica that ends
+// within 64 heights of another then prints the other's last height.
 func TestChainLine(t *testing.T) {
 	ids := make([]string, 205)
 	for i := range ids {
@@ -67,8 +68,8 @@ func TestChainLine(t *testing.T) {
 	if strings.Join(fields[:2], " ") != "replica 3" || fields[2] != "chain:" {
 		t.Fatalf("chainLine = %q, want it to start with \"replica 3 chain:\"", got)
 	}
-	want := []string{fmt.Sprintf("100=%x", "block010")}
-	for h := 190; h <= 205; h++ {
+	want := []string{fmt.Sprintf("64=%x", "block006"), fmt.Sprintf("128=%x", "block012")}
+	for h := 142; h <= 205; h++ {
 		want = append(want, fmt.Sprintf("%d=%x", h, fmt.Sprintf("block%04d", h)[:8]))
 	}
 	if strings.Join(fields[3:], " ") != strings.Join(want, " ") {
