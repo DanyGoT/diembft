@@ -11,7 +11,7 @@
     {
       devShells = forEach (pkgs: {
         default = pkgs.mkShell {
-          packages = [ pkgs.go_1_27 pkgs.protobuf pkgs.gnumake pkgs.typst ];
+          packages = [ pkgs.go_1_27 pkgs.protobuf pkgs.gnumake pkgs.typst pkgs.jq ];
         };
       });
     };

@@ -123,13 +123,26 @@ staged() {
 }
 
 # netrun LABEL N K ARGS...: N replicas and K network-client VMs, one sweep,
-# then the agreement check. $extra goes to every node.
+# then the completeness and agreement checks. $extra goes to every node.
 netrun() {
     local label=$1 n=$2 k=$3
     shift 3
     sweep -hosts "$hostlist" -binary "$bin" -outdir "$out" -sweep "$label" -n $((n + k)) \
         -extra-args "-clients $k -ack -keys $keys -state-fresh $state ${extra:-}" "$@" &&
+        complete "$out/$label" "$k" &&
         agree "$out/$label"
+}
+
+# complete DIR K: every run sweep wrote to DIR succeeded, none came out
+# degraded, and each collected the results of all K clients. sweep exits 0
+# after failed runs, and a missing result is only a warning to it.
+complete() {
+    local m bad=0
+    for m in "$1"/*.manifest.json; do
+        jq -e --argjson k "$2" '.status == "succeeded" and .degraded_nodes == null and .collected_files == $k' "$m" >/dev/null ||
+            { echo "$(basename "$m" .manifest.json): $(jq -c '{status, error, degraded_nodes, collected_files}' "$m")"; bad=1; }
+    done
+    return $bad
 }
 
 # kfor N: client VMs for n replicas, as in the v1.5 runs.
