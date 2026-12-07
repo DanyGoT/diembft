@@ -135,7 +135,8 @@ func clientBase() (uint64, error) {
 }
 
 // clientKeys is the replicas' public keys and the client's TLS configuration,
-// from -keys, which needs no private key, or the seeded set without TLS.
+// from -keys, which needs no private key, or no TLS with -no-tls or the
+// seeded set.
 func (o *options) clientKeys(n int) (map[uint32]*ecdsa.PublicKey, *tls.Config, error) {
 	if o.keys == "" {
 		if !o.insecureSeeded {
@@ -144,12 +145,9 @@ func (o *options) clientKeys(n int) (map[uint32]*ecdsa.PublicKey, *tls.Config, e
 		_, pubs, err := diemcrypto.SeededKeys(n)
 		return pubs, nil, err
 	}
-	pubs, err := diemcrypto.ReadPublicKeys(o.keys)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(pubs) != n {
-		return nil, nil, fmt.Errorf("%s holds %d public keys but -remotes lists %d replicas", o.keys, len(pubs), n)
+	pubs, err := diemcrypto.ReadPublicKeys(o.keys, n)
+	if err != nil || o.noTLS {
+		return pubs, nil, err
 	}
 	certs, err := diemcrypto.ReadCerts(o.keys, n)
 	if err != nil {

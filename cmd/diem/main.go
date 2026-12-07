@@ -61,6 +61,7 @@ type options struct {
 
 	local          int
 	keys           string
+	noTLS          bool
 	insecureSeeded bool
 	genKeys        bool
 	viewDuration   time.Duration
@@ -79,6 +80,7 @@ func newOptions(fs *flag.FlagSet) *options {
 	o := &options{std: benchkit.RegisterFlags(fs)}
 	fs.IntVar(&o.local, "local", 0, "run this many replicas in one process")
 	fs.StringVar(&o.keys, "keys", "", "directory holding <id>.key, <id>.pub and <id>.crt; replicas then talk over mutual TLS; required unless -insecure-seeded-keys")
+	fs.BoolVar(&o.noTLS, "no-tls", false, "with -keys, sign with those keys but talk without TLS, to measure what TLS costs")
 	fs.BoolVar(&o.insecureSeeded, "insecure-seeded-keys", false, "without -keys, derive every replica's keys from a public seed and talk without TLS; anyone can sign for any replica")
 	fs.BoolVar(&o.genKeys, "gen-keys", false, "write a key pair and TLS certificate per replica into -keys and exit")
 	fs.IntVar(&o.batch, "batch", 0, "the most commands per block; 0 picks a default")
@@ -231,7 +233,7 @@ func (o *options) localCluster(n int) ([]*replica.Replica, func(), error) {
 // replica computes alike is used only when -insecure-seeded-keys asks for it.
 func (o *options) replicaKeys(id uint32, n int) (*ecdsa.PrivateKey, map[uint32]*ecdsa.PublicKey, error) {
 	if o.keys != "" {
-		return diemcrypto.ReadKeys(o.keys, id)
+		return diemcrypto.ReadKeys(o.keys, id, n)
 	}
 	if !o.insecureSeeded {
 		return nil, nil, errors.New("no -keys: pass -keys DIR, or -insecure-seeded-keys to use public-seed keys")
@@ -245,9 +247,10 @@ func (o *options) replicaKeys(id uint32, n int) (*ecdsa.PrivateKey, map[uint32]*
 }
 
 // replicaTLS is id's mutual TLS configuration over the certificates of n
-// replicas in -keys, or nil, for no transport security, without -keys.
+// replicas in -keys, or nil, for no transport security, without -keys or with
+// -no-tls.
 func (o *options) replicaTLS(id uint32, key *ecdsa.PrivateKey, n int) (*tls.Config, error) {
-	if o.keys == "" {
+	if o.keys == "" || o.noTLS {
 		return nil, nil
 	}
 	certs, err := diemcrypto.ReadCerts(o.keys, n)
