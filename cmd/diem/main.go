@@ -447,7 +447,9 @@ func (o *options) runAll(n int, reps []*replica.Replica, target uint32, until <-
 	if err := report(os.Stderr, sums); err != nil {
 		return err
 	}
-	if o.std.Output == "" {
+	// With -clients only the clients' results go to sweep: a replica's would
+	// add its own timing of the same commands to theirs.
+	if o.std.Output == "" || o.netClients > 0 {
 		return nil
 	}
 	return o.writeResults(n, results)
