@@ -237,7 +237,17 @@ net-scale) build && staged netscale ;;
 tls) build && staged tls ;;
 state) build && staged state ;;
 crash) build && staged crash ;;
-net) build && staged netrun "${@:2}" ;;
+net)
+    [ $# -ge 4 ] || { echo "usage: $0 net LABEL N K SWEEP-ARGS..." >&2; exit 2; }
+    for a in "${@:5}"; do
+        case $a in -extra-args* | --extra-args*)
+            echo "net sets -extra-args itself, and sweep would keep only the last" >&2
+            exit 2
+            ;;
+        esac
+    done
+    build && staged netrun "${@:2}"
+    ;;
 collect) build && sweep -outdir "$out" -collect ;;
 plot) build && sweep -plot "${2:?pass a run directory under $out}" ;;
 agree) agree "${2:-}" "${3:-}" ;;
