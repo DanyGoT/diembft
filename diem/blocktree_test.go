@@ -110,12 +110,33 @@ func TestProcessQCOlderNeverLowersHighQC(t *testing.T) {
 }
 
 func TestProcessQCOlderNeverLowersHighCommitQC(t *testing.T) {
-	tree, _, _, _, qc2 := committingSetup(1)
+	tree, _, b1, _, qc2 := committingSetup(1)
 
-	tree.ProcessQC(bareQC(hashOf(0x02), 1))
+	tree.ProcessQC(qcWith(voteInfo(b1.GetId(), 1, genesisBlock.GetId(), 0), hashOf(0x98)))
 
 	if tree.HighCommitQC() != qc2 {
-		t.Error("an older QC lowered HighCommitQC")
+		t.Error("an older committing QC lowered HighCommitQC")
+	}
+}
+
+// TestProcessQCOlderKeepsThePendingTree: a lagging peer's messages carry its
+// older commit certificate. Pruning to that older root must not drop the
+// current root, or the uncommitted blocks above it can no longer be served.
+func TestProcessQCOlderKeepsThePendingTree(t *testing.T) {
+	tree, _, _, b2, qc2 := committingSetup(1)
+	b3 := NewBlock(1, 3, nil, qc2)
+	tree.ExecuteAndInsert(b3)
+	qc3 := qcWith(voteInfo(b3.GetId(), 3, b2.GetId(), 2), hashOf(0x97))
+	b4 := NewBlock(1, 4, nil, qc3)
+	tree.ExecuteAndInsert(b4)
+	tree.ProcessQC(qcWith(voteInfo(b4.GetId(), 4, b3.GetId(), 3), hashOf(0x96)))
+
+	tree.ProcessQC(qc2) // commits b1, two commits below the root b3
+
+	for _, b := range []*diempb.Block{b3, b4} {
+		if _, ok := tree.Block(b.GetId()); !ok {
+			t.Errorf("block of round %d left the pending tree on an older commit QC", b.GetRound())
+		}
 	}
 }
 

@@ -226,9 +226,13 @@ block's *parent*, prunes the tree to it, and raises =high_commit_qc=; every
 certificate raises =high_qc=.
 
 - Implemented :: =blocktree.go:ProcessQC=; the tree prune is =prune=.
-- Faithful :: no deviation. =prune= takes the root's round from the certificate
-  rather than from a lookup, because the root may already
-  have been pruned by an earlier commit and the QC carries its round.
+- Differs :: only a committing certificate above =high_commit_qc= prunes. The
+  paper prunes on every one, but a lagging peer's messages carry older ones,
+  and pruning to an older root drops the current root as an orphan, and every
+  uncommitted block above it, which peers may still fetch. The ledger commit
+  still runs on every one. =prune= takes the root's round from the
+  certificate rather than from a lookup, because the root may already have
+  been pruned by an earlier commit and the QC carries its round.
 
 ** execute_and_insert(b)
 
