@@ -103,9 +103,8 @@ func TestCoreRejectsProposals(t *testing.T) {
 		{"sender is not the round's leader", func() *diempb.ProposalMsg {
 			return proposal(3, 3, 1)
 		}},
-		{"sender and author disagree", func() *diempb.ProposalMsg {
-			p := proposal(3, 1, 1)
-			return p
+		{"author is not the round's leader", func() *diempb.ProposalMsg {
+			return proposal(1, 3, 1)
 		}},
 		{"round is not the round this replica is in", func() *diempb.ProposalMsg {
 			return proposal(1, 1, 7)
