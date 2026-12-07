@@ -93,14 +93,16 @@ rate() { run rate -n 4 -payload 1024 -workers 256 -rate 500,2000,8000,0 -reps 3 
 keys=/tmp/diem-keys
 state=/tmp/diem-state
 
-# each CMD [FILE]: run CMD on every VM, with FILE as its input.
+# each CMD [FILE]: run CMD on every VM, with FILE as its input, and fail if
+# it failed on any once all are done.
 each() {
-    local h p pids=()
+    local h p rc=0 pids=()
     for h in "${hosts[@]}"; do
         ssh "$h" "$1" <"${2:-/dev/null}" &
         pids+=($!)
     done
-    for p in "${pids[@]}"; do wait "$p" || return 1; done
+    for p in "${pids[@]}"; do wait "$p" || rc=1; done
+    return $rc
 }
 
 # staged CMD...: run CMD with a fresh key set for ${#hosts[@]} replicas on
