@@ -179,7 +179,7 @@ func (c *Core) Block(id []byte) *diempb.Block {
 //
 // A block the ledger already knows is dropped. It answers a request that was
 // sent again, and inserting it twice would start a second walk down the same
-// gap. The ledger is asked, not the tree: the tree prunes on every commit
+// gap. The ledger is asked, not the tree: the tree prunes on each newer commit
 // certificate even while the gap keeps the ledger from committing.
 func (c *Core) OnBlock(b *diempb.Block) {
 	if c.running && !c.ledger.Known(b.GetId()) {
