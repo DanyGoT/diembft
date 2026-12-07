@@ -790,7 +790,11 @@ func TestVerifyCommit(t *testing.T) {
 		{"no blocks", func(p *diempb.CommitProof) []byte { p.SetBlocks(nil); return cmd }},
 		{"command not in the first block", func(p *diempb.CommitProof) []byte { return []byte("y") }},
 		{"command only in a later block", func(p *diempb.CommitProof) []byte {
-			p.SetBlocks(p.GetBlocks()[1:])
+			c1 := NewBlock(1, 1, [][]byte{other}, GenesisQC())
+			c1QC := makeQC(voteInfo(c1.GetId(), 1, genesisBlock.GetId(), 0), nil, 1, 2, 3)
+			c3 := NewBlock(3, 3, [][]byte{cmd}, c1QC)
+			p.SetBlocks([]*diempb.Block{c1, c3})
+			p.SetQc(makeQC(commitVote(c3.GetId(), 4, 3), hashOf(9), 1, 2, 3))
 			return cmd
 		}},
 		{"block id not recomputed", func(p *diempb.CommitProof) []byte {
