@@ -83,6 +83,11 @@ func (t *BlockTree) Block(id []byte) (*diempb.Block, bool) {
 // names a committed state commits that block's *parent*: the vote was cast on
 // a block whose round directly follows its parent's, so a quorum over it is a
 // quorum over the contiguous 2-chain ending at the parent.
+//
+// DiemBFT v4 3.3 process_qc prunes on every committing certificate. Here only
+// one above high_commit_qc prunes: a lagging peer's messages carry older ones,
+// and pruning to an older root would drop the current root as an orphan, and
+// every uncommitted block above it with it.
 func (t *BlockTree) ProcessQC(qc *diempb.QuorumCert) {
 	if qc == nil {
 		return
@@ -90,7 +95,9 @@ func (t *BlockTree) ProcessQC(qc *diempb.QuorumCert) {
 	if qc.GetLedgerCommitInfo().Commits() {
 		vi := qc.GetVoteInfo()
 		t.ledger.Commit(qc)
-		t.prune(vi.GetParentId(), vi.GetParentRound())
+		if qc.Round() > t.highCommitQC.Round() {
+			t.prune(vi.GetParentId(), vi.GetParentRound())
+		}
 		t.highCommitQC = qc.Higher(t.highCommitQC)
 	}
 	t.highQC = qc.Higher(t.highQC)
