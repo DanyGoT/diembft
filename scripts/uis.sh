@@ -111,8 +111,8 @@ each() {
 # failing point ends the suite.
 staged() {
     stage=$(mktemp -d)
-    trap 'each "rm -rf $keys $state"; rm -rf "$stage"' EXIT
-    trap 'exit 130' INT TERM
+    trap 'rm -rf "$stage"; each "rm -rf $keys $state"' EXIT
+    trap 'wait; exit 130' INT TERM
     go run -C "$repo" ./cmd/diem -gen-keys -keys "$stage/keys" -local "${#hosts[@]}"
     tar -cf "$stage/keys.tar" -C "$stage/keys" .
     each "rm -rf $keys $state && mkdir -p $keys && tar -xf - -C $keys" "$stage/keys.tar"
