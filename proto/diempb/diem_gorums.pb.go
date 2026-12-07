@@ -145,8 +145,13 @@ type ClientClient interface {
 	// committed, and the client trusts f+1 answers.
 	SubmitAck(ctx context.Context, in *Command) *gorums.Call[*Command, *emptypb.Empty]
 
-	// An empty round trip, the network floor under Submit.
+	// An empty round trip, the network floor under Submit. A replica answers
+	// only once consensus has started.
 	Ping(ctx context.Context, in *emptypb.Empty) *gorums.Call[*emptypb.Empty, *emptypb.Empty]
+
+	// The client is done. Replicas that run for a set of clients stop once
+	// every one of them has said so.
+	Done(ctx context.Context, in *ClientDone) *gorums.Call[*ClientDone, *emptypb.Empty]
 }
 
 // NewClientClient returns a client whose calls execute on config.
@@ -191,6 +196,10 @@ func (c clientClient) Ping(ctx context.Context, in *emptypb.Empty) *gorums.Call[
 	return gorumsimpl.QuorumCall[*emptypb.Empty, *emptypb.Empty](ctx, c.config, in, "diempb.Client.Ping")
 }
 
+func (c clientClient) Done(ctx context.Context, in *ClientDone) *gorums.Call[*ClientDone, *emptypb.Empty] {
+	return gorumsimpl.QuorumCall[*ClientDone, *emptypb.Empty](ctx, c.config, in, "diempb.Client.Done")
+}
+
 // DiemServer is the server API for Diem.
 //
 // GORUMS: an RPC name must never equal a message name, or the generated client
@@ -212,6 +221,7 @@ type ClientServer interface {
 	Submit(gorums.ServerContext, *Command) (*CommitProof, error)
 	SubmitAck(gorums.ServerContext, *Command) (*emptypb.Empty, error)
 	Ping(gorums.ServerContext, *emptypb.Empty) (*emptypb.Empty, error)
+	Done(gorums.ServerContext, *ClientDone) (*emptypb.Empty, error)
 }
 
 func RegisterDiemServer(srv *gorums.Server, impl DiemServer) {
@@ -272,6 +282,15 @@ func RegisterClientServer(srv *gorums.Server, impl ClientServer) {
 	srv.RegisterHandler("diempb.Client.Ping", func(ctx gorums.ServerContext, in *gorums.Message, send func(proto.Message)) error {
 		req := gorums.AsProto[*emptypb.Empty](in)
 		resp, err := impl.Ping(ctx, req)
+		if err != nil {
+			return err
+		}
+		send(resp)
+		return nil
+	})
+	srv.RegisterHandler("diempb.Client.Done", func(ctx gorums.ServerContext, in *gorums.Message, send func(proto.Message)) error {
+		req := gorums.AsProto[*ClientDone](in)
+		resp, err := impl.Done(ctx, req)
 		if err != nil {
 			return err
 		}

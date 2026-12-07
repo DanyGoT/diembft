@@ -128,6 +128,11 @@ single replica. Every replica pools the command and may propose it, and a
 leader leaves out what the branch it extends already carries
 (=replica/pool.go:GetTransactions=), so it rides in one committed block.
 
+=Ping= is answered only once consensus has started, so a client that waits for
+every replica to answer starts with consensus running. =Done(ClientDone)= says
+a client is finished; replicas run with =-clients= stop once every client has
+said so (=cmd/diem/main.go:runOne=).
+
 Votes are *unicast*: DiemBFT 3.1 sends a vote to the leader of the next round
 alone, because that leader is the only replica that will propose over the
 certificate.

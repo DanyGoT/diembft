@@ -46,6 +46,14 @@ type Config struct {
 	// Submit, if set, answers a client's Submit: it returns once the command
 	// has committed, with the proof, or fails.
 	Submit func(context.Context, *diempb.Command) (*diempb.CommitProof, error)
+
+	// Started is closed once consensus has started. A client's Ping waits for
+	// it, so a client that waits for every replica to answer starts with
+	// consensus running. Needed with Submit.
+	Started <-chan struct{}
+
+	// Done, if set, hears each client that says it is done.
+	Done func(client uint64)
 }
 
 // Network is where a replica listens and how it reaches its peers.
@@ -211,7 +219,7 @@ func New(cfg Config) *Transport {
 		peers:    peers,
 		client:   diempb.NewDiemClient(peers),
 		handler:  &handler{ready: ready},
-		clients:  clientHandler{submit: cfg.Submit},
+		clients:  clientHandler{submit: cfg.Submit, started: cfg.Started, done: cfg.Done},
 		ready:    sync.OnceFunc(func() { close(ready) }),
 		ver:      cfg.Verifier,
 		rejected: cfg.Rejected,

@@ -82,5 +82,12 @@ func (c *Client) Ready(ctx context.Context) error {
 	}
 }
 
+// Done tells every replica that this client, id, is done, and returns once
+// each has answered or failed, or ctx is done.
+func (c *Client) Done(ctx context.Context, id uint64) {
+	for range c.client.Done(ctx, diempb.ClientDone_builder{Client: id}.Build()).Results() {
+	}
+}
+
 // Close closes the connections.
 func (c *Client) Close() { c.close() }
