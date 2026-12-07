@@ -26,7 +26,7 @@ func TestReadKeysRoundTrip(t *testing.T) {
 	const n = 4
 	dir := writeCluster(t, n)
 
-	priv, pubs, err := ReadKeys(dir, 2)
+	priv, pubs, err := ReadKeys(dir, 2, n)
 	if err != nil {
 		t.Fatalf("ReadKeys: %v", err)
 	}
@@ -53,18 +53,28 @@ func TestReadKeysRoundTrip(t *testing.T) {
 	}
 }
 
-// TestReadKeysRejectsNonContiguousSet is the guard against a stale <id>.pub:
-// the keys found in the directory are the replica set, so a gap in them would
-// otherwise change the quorum and the leader rotation without a word.
-func TestReadKeysRejectsNonContiguousSet(t *testing.T) {
+// TestReadKeysServesSmallerCluster checks that one key set staged for the
+// largest cluster serves a smaller one: the replica set is 1..n, not every key
+// in the directory.
+func TestReadKeysServesSmallerCluster(t *testing.T) {
+	dir := writeCluster(t, 7)
+	_, pubs, err := ReadKeys(dir, 2, 4)
+	if err != nil {
+		t.Fatalf("ReadKeys: %v", err)
+	}
+	if len(pubs) != 4 || pubs[4] == nil || pubs[5] != nil {
+		t.Errorf("ReadKeys returned keys for %d replicas, want exactly 1..4", len(pubs))
+	}
+}
+
+func TestReadKeysRejectsMissingKey(t *testing.T) {
 	dir := writeCluster(t, 4)
 	if err := os.Remove(filepath.Join(dir, "3.pub")); err != nil {
 		t.Fatalf("remove 3.pub: %v", err)
 	}
-	// Three keys remain, but they are 1, 2 and 4 rather than 1..3.
-	_, _, err := ReadKeys(dir, 1)
+	_, _, err := ReadKeys(dir, 1, 4)
 	if err == nil {
-		t.Fatal("ReadKeys accepted a key set that is not 1..n")
+		t.Fatal("ReadKeys accepted a key set without 3.pub")
 	}
 	if !strings.Contains(err.Error(), "3.pub") {
 		t.Errorf("ReadKeys error = %q, want it to name the missing 3.pub", err)
@@ -72,7 +82,7 @@ func TestReadKeysRejectsNonContiguousSet(t *testing.T) {
 }
 
 func TestReadKeysRejectsEmptyDirectory(t *testing.T) {
-	if _, _, err := ReadKeys(t.TempDir(), 1); err == nil {
+	if _, _, err := ReadKeys(t.TempDir(), 1, 1); err == nil {
 		t.Fatal("ReadKeys on an empty directory returned no error")
 	}
 }
