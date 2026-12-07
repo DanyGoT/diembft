@@ -251,15 +251,9 @@ func (o *options) localCluster(n int) ([]*replica.Replica, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	certs, err := diemcrypto.Certificates(privs)
+	tlsByID, err := o.localTLS(privs)
 	if err != nil {
 		return nil, nil, err
-	}
-	tlsByID := make(map[uint32]*tls.Config, n)
-	for id, key := range privs {
-		if tlsByID[id], err = diemcrypto.TLSConfig(id, key, certs); err != nil {
-			return nil, nil, err
-		}
 	}
 	rejected := new(atomic.Uint64)
 	srvs, stop, err := diemnet.LocalServers(n, diemcrypto.New(nil, pubs), rejected, tlsByID, o.serverOptions(), o.dialOptions()...)
@@ -284,6 +278,25 @@ func (o *options) localCluster(n int) ([]*replica.Replica, func(), error) {
 		}
 	}
 	return reps, stop, nil
+}
+
+// localTLS is each local replica's mutual TLS configuration, or nil with
+// -no-tls.
+func (o *options) localTLS(privs map[uint32]*ecdsa.PrivateKey) (map[uint32]*tls.Config, error) {
+	if o.noTLS {
+		return nil, nil
+	}
+	certs, err := diemcrypto.Certificates(privs)
+	if err != nil {
+		return nil, err
+	}
+	tlsByID := make(map[uint32]*tls.Config, len(privs))
+	for id, key := range privs {
+		if tlsByID[id], err = diemcrypto.TLSConfig(id, key, certs); err != nil {
+			return nil, err
+		}
+	}
+	return tlsByID, nil
 }
 
 // replicaKeys reads id's keys from -keys. Without it, the seeded set every
