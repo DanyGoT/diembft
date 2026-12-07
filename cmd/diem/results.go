@@ -72,19 +72,21 @@ func report(w io.Writer, sums []summary) error {
 	return nil
 }
 
-// chainStride and chainTail pick the heights chainLine prints.
-const chainStride, chainTail = 100, 16
+// chainStride picks the heights chainLine prints: every chainStride-th and
+// the last chainStride. Two replicas that end fewer than chainStride heights
+// apart then share the shorter one's last height.
+const chainStride = 64
 
-// chainLine is s's committed chain as height=id pairs, the id cut to 8 bytes:
-// every chainStride-th height and the last chainTail. A block id hashes its
-// parent's (diempb.Block.ComputeID), so replicas in different processes that
-// print the same id at a height committed the same chain up to it.
+// chainLine is s's committed chain as height=id pairs, the id cut to 8 bytes.
+// A block id hashes its parent's (diempb.Block.ComputeID), so replicas in
+// different processes that print the same id at a height committed the same
+// chain up to it.
 func chainLine(s summary) string {
 	var b strings.Builder
 	_, _ = fmt.Fprintf(&b, "replica %d chain:", s.id)
 	h := len(s.log)
 	for k := 1; k <= h; k++ {
-		if k%chainStride == 0 || k > h-chainTail {
+		if k%chainStride == 0 || k > h-chainStride {
 			id := s.log[k-1].GetId()
 			_, _ = fmt.Fprintf(&b, " %d=%x", k, id[:min(8, len(id))])
 		}

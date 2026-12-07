@@ -151,9 +151,11 @@ crash() {
 }
 
 # agree DIR: in every run log under DIR/logs, replicas that printed the same
-# height must print the same block id there, and some height must be printed
-# by all of them. A block id hashes its parent's, so that is agreement on the
-# whole chain up to the highest such height.
+# height must print the same block id there, and the shortest replica's last
+# height must be printed by all of them. A block id hashes its parent's, so
+# that is agreement on every chain up to the shortest. Replicas print every
+# 64th height and their last 64, so this needs them to end within 64 heights
+# of each other.
 agree() {
     local f bad=0
     for f in "${1:?pass a run directory}"/logs/*.log; do
@@ -161,24 +163,25 @@ agree() {
             /replica [0-9]+ chain:/ {
                 n++
                 sub(/.*chain:/, "")
+                split($NF, last, "=")
+                if (n == 1 || last[1] + 0 < low) low = last[1] + 0
                 for (i = 1; i <= NF; i++) {
                     split($i, p, "=")
                     if (!(p[1] in id)) id[p[1]] = p[2]
-                    else if (id[p[1]] != p[2] && !(p[1] in bad)) {
-                        printf "%s: replicas disagree at height %s\n", run, p[1]
-                        bad[p[1]]
-                    }
+                    else if (id[p[1]] != p[2] && (!fork || p[1] + 0 < fork)) fork = p[1] + 0
                     seen[p[1]]++
                 }
             }
             END {
-                if (length(bad)) exit 1
-                for (h in seen) if (seen[h] == n && h + 0 > top) top = h + 0
-                if (n < 2 || !top) {
-                    printf "%s: %d replicas, no height that all of them printed\n", run, n
+                if (fork) {
+                    printf "%s: replicas disagree from height %d\n", run, fork
                     exit 1
                 }
-                printf "%s: %d replicas agree up to height %d\n", run, n, top
+                if (n < 2 || seen[low] != n) {
+                    printf "%s: %d replicas, and not all of them printed the shortest one'\''s last height %d\n", run, n, low
+                    exit 1
+                }
+                printf "%s: %d replicas agree up to height %d\n", run, n, low
             }' "$f" || bad=1
     done
     return $bad
