@@ -23,7 +23,9 @@ type sim struct {
 	vers    map[uint32]*Verifier
 	pools   map[uint32]*fifoPool
 	commits map[uint32][]*diempb.Block
-	down    map[uint32]bool
+	// commitQCs is, per replica, the certificate behind each ledger commit.
+	commitQCs map[uint32][]*diempb.QuorumCert
+	down      map[uint32]bool
 
 	queue    []func()
 	rejected int
@@ -55,14 +57,15 @@ func newSim(t *testing.T, n int, down ...uint32) *sim {
 func newSimElecting(t *testing.T, n int, reputation bool, down ...uint32) *sim {
 	t.Helper()
 	s := &sim{
-		t:       t,
-		clock:   newFakeClock(),
-		cores:   map[uint32]*Core{},
-		vers:    map[uint32]*Verifier{},
-		pools:   map[uint32]*fifoPool{},
-		commits: map[uint32][]*diempb.Block{},
-		down:    map[uint32]bool{},
-		fetches: map[string]int{},
+		t:         t,
+		clock:     newFakeClock(),
+		cores:     map[uint32]*Core{},
+		vers:      map[uint32]*Verifier{},
+		pools:     map[uint32]*fifoPool{},
+		commits:   map[uint32][]*diempb.Block{},
+		commitQCs: map[uint32][]*diempb.QuorumCert{},
+		down:      map[uint32]bool{},
+		fetches:   map[string]int{},
 	}
 	for _, id := range down {
 		s.down[id] = true
@@ -72,7 +75,10 @@ func newSimElecting(t *testing.T, n int, reputation bool, down ...uint32) *sim {
 	}
 	for _, id := range s.ids {
 		ledger := NewMemLedger()
-		ledger.OnCommit = func(chain []*diempb.Block, _ *diempb.QuorumCert) { s.commits[id] = append(s.commits[id], chain...) }
+		ledger.OnCommit = func(chain []*diempb.Block, qc *diempb.QuorumCert) {
+			s.commits[id] = append(s.commits[id], chain...)
+			s.commitQCs[id] = append(s.commitQCs[id], qc)
+		}
 		pool := &fifoPool{batch: 2}
 		s.pools[id] = pool
 		s.vers[id] = NewVerifier(newTestSigner(n), QuorumSize(n))
@@ -348,24 +354,31 @@ func TestIdleFiresOneDeadline(t *testing.T) {
 	}
 }
 
-// TestCommitsAreTwoChains is the commit rule itself: DiemBFT commits a block
-// only as the head of a contiguous 2-chain, so every committed block has a
-// certified child in the very next round.
+// TestCommitsAreTwoChains is the commit rule itself: DiemBFT commits only
+// through a certificate over a block in the round right after its parent's, a
+// contiguous 2-chain. A crashed leader leaves round gaps, so the run holds
+// chains that must not commit.
 func TestCommitsAreTwoChains(t *testing.T) {
-	s := newSim(t, 4)
+	s := newSim(t, 4, 1)
 	s.run(4000)
 	s.checkProgress(8)
 
+	gaps := 0
 	for _, id := range s.live() {
-		for _, b := range s.commits[id] {
-			if b.GetRound() == 0 {
-				continue
-			}
-			if b.GetQc().Round()+1 != b.GetRound() {
-				t.Fatalf("replica %d committed block at round %d over a QC for round %d: not a 2-chain",
-					id, b.GetRound(), b.GetQc().Round())
+		for _, qc := range s.commitQCs[id] {
+			if vi := qc.GetVoteInfo(); vi.GetParentRound()+1 != vi.GetRound() {
+				t.Fatalf("replica %d committed through a QC for round %d over a parent in round %d: not a 2-chain",
+					id, vi.GetRound(), vi.GetParentRound())
 			}
 		}
+		for _, b := range s.commits[id] {
+			if b.GetRound() > 0 && b.GetQc().Round()+1 != b.GetRound() {
+				gaps++
+			}
+		}
+	}
+	if gaps == 0 {
+		t.Fatal("no committed block follows a round gap, so no 2-chain was ever broken")
 	}
 }
 
