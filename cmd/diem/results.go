@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/DanyGoT/diembft/diem"
@@ -49,6 +50,7 @@ func report(w io.Writer, sums []summary) error {
 				_, _ = fmt.Fprintf(w, "  to peer %d: dropped %d\n", id, n)
 			}
 		}
+		_, _ = fmt.Fprintln(w, chainLine(s))
 	}
 	for i, a := range sums {
 		for _, b := range sums[i+1:] {
@@ -68,6 +70,26 @@ func report(w io.Writer, sums []summary) error {
 		}
 	}
 	return nil
+}
+
+// chainStride and chainTail pick the heights chainLine prints.
+const chainStride, chainTail = 100, 16
+
+// chainLine is s's committed chain as height=id pairs, the id cut to 8 bytes:
+// every chainStride-th height and the last chainTail. A block id hashes its
+// parent's (diempb.Block.ComputeID), so replicas in different processes that
+// print the same id at a height committed the same chain up to it.
+func chainLine(s summary) string {
+	var b strings.Builder
+	_, _ = fmt.Fprintf(&b, "replica %d chain:", s.id)
+	h := len(s.log)
+	for k := 1; k <= h; k++ {
+		if k%chainStride == 0 || k > h-chainTail {
+			id := s.log[k-1].GetId()
+			_, _ = fmt.Fprintf(&b, " %d=%x", k, id[:min(8, len(id))])
+		}
+	}
+	return b.String()
 }
 
 // writeResults writes results to -output, labelled with the run's dimensions
