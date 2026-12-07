@@ -31,6 +31,9 @@
 #   crash       n=4,7, 16n in flight, replica 1 crashed 10s in, 30s, 3 repetitions
 #               the network-client commands: 1 KiB commands unless swept,
 #               batch 64, -ack clients, 4 client VMs at n=4 and 2 above
+#   net LABEL N K ARGS...
+#               one sweep of N replicas and K client VMs, staged and checked
+#               like the commands above; ARGS go to sweep
 #   collect     fetch the results of the last detached run
 #   plot DIR    render the report for one collected run directory under $OUT
 #   agree DIR   check that the replicas of every run in DIR committed the same
@@ -213,6 +216,7 @@ net-scale) build && staged netscale ;;
 tls) build && staged tls ;;
 state) build && staged state ;;
 crash) build && staged crash ;;
+net) build && staged netrun "${@:2}" ;;
 collect) build && sweep -outdir "$out" -collect ;;
 plot) build && sweep -plot "${2:?pass a run directory under $out}" ;;
 agree) agree "${2:-}" ;;
