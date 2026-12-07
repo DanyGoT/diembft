@@ -22,9 +22,10 @@
   and the one before, whose votes go to it.
 - Keys are seeded. With =-insecure-seeded-keys=, every replica derives the same
   insecure key set (=diemcrypto/ecdsa.go:SeededKeys=), and replicas talk without
-  TLS, as they also do with =-keys= and =-no-tls=, so the sender of a message is
-  only claimed.
-- TLS certificates are static. With =-keys= and with =-local=, Gorums
+  TLS, as they also do with =-no-tls=, so the sender of a message is only
+  claimed.
+- TLS certificates are static. With =-keys= and with =-local=, unless
+  =-no-tls=, Gorums
   authenticates each peer by its certificate ([[https://github.com/relab/gorums/issues/325][relab/gorums#325]]), and a message
   whose =sender= is not that peer is dropped (=diemnet/server.go:accept=). Each
   certificate is self-signed over the replica's signing key

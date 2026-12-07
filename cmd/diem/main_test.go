@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DanyGoT/diembft/diemcrypto"
 )
 
 // parse returns the options for args, parsed on a fresh FlagSet.
@@ -94,6 +96,32 @@ func TestPickVariant(t *testing.T) {
 				t.Errorf("picked %s with noTLS %v, want %s with %v", o.bench.name, o.noTLS, tt.name, tt.noTLS)
 			}
 		})
+	}
+}
+
+// TestLocalTLS pins that -local honours -no-tls and the notls variants
+// rather than run over TLS under their name.
+func TestLocalTLS(t *testing.T) {
+	privs, _, err := diemcrypto.GenerateKeys(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		args []string
+		tls  bool
+	}{
+		{nil, true},
+		{[]string{"-no-tls"}, false},
+		{[]string{"-benchmarks", "^diem-notls$"}, false},
+	} {
+		o, _ := parse(t, tt.args...)
+		got, err := o.localTLS(privs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (got != nil) != tt.tls {
+			t.Errorf("%q: localTLS = %d configs, want TLS %v", tt.args, len(got), tt.tls)
+		}
 	}
 }
 
