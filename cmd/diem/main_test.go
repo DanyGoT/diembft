@@ -58,6 +58,42 @@ func TestAddresses(t *testing.T) {
 	}
 }
 
+// TestRole covers -clients: the replicas are the entries before the last K,
+// and only they get IDs, so the clients never enter the replica set.
+func TestRole(t *testing.T) {
+	const remotes = "a:1,b:1,c:1,d:1,e:1,f:1"
+	tests := []struct {
+		name     string
+		self     string
+		clients  string
+		replicas int
+		id       uint32
+		wantErr  bool
+	}{
+		{"no clients", "f:1", "0", 6, 6, false},
+		{"replica", "b:1", "2", 4, 2, false},
+		{"last replica", "d:1", "2", 4, 4, false},
+		{"client", "e:1", "2", 4, 0, false},
+		{"last client", "f:1", "2", 4, 0, false},
+		{"one replica left", "a:1", "5", 1, 1, false},
+		{"no replica left", "a:1", "6", 0, 0, true},
+		{"negative", "a:1", "-1", 0, 0, true},
+		{"self not listed", "g:1", "2", 0, 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o, _ := parse(t, "-remotes", remotes, "-self", tt.self, "-clients", tt.clients)
+			replicas, id, err := o.role()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("role() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if len(replicas) != tt.replicas || id != tt.id {
+				t.Errorf("role() = %d replicas, ID %d; want %d, %d", len(replicas), id, tt.replicas, tt.id)
+			}
+		})
+	}
+}
+
 // TestReplicaKeysNeedsExplicitSeed pins that public-seed keys are never the
 // silent default: without -keys they need -insecure-seeded-keys.
 func TestReplicaKeysNeedsExplicitSeed(t *testing.T) {

@@ -31,15 +31,11 @@ const defaultCallTimeout = 10 * time.Second
 // would spin through thousands of failed ops.
 const failPause = 100 * time.Millisecond
 
-// runClient runs -workers network clients against the replicas in -remotes
-// for -time once every replica answers, or until interrupted, and reports
-// their submit-to-commit latency, timed until the proof has been checked.
-// With -ping, an op is an empty call.
-func (o *options) runClient() error {
-	addrs, err := o.addresses()
-	if err != nil {
-		return err
-	}
+// runClient runs -workers network clients against the replicas at addrs for
+// -time once every replica answers, or until interrupted, and reports their
+// submit-to-commit latency, timed until the proof has been checked. With
+// -ping, an op is an empty call. The result counts n nodes.
+func (o *options) runClient(addrs []string, n int) error {
 	if len(addrs) == 0 {
 		return errors.New("-client needs -remotes")
 	}
@@ -85,7 +81,7 @@ func (o *options) runClient() error {
 	if o.std.Output == "" {
 		return nil
 	}
-	return o.writeResults(len(addrs), []*benchkit.Result{res})
+	return o.writeResults(n, []*benchkit.Result{res})
 }
 
 // netClient is one client, id, with one call in flight.
