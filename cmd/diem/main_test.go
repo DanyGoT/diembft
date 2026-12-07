@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -12,6 +13,9 @@ func parse(t *testing.T, args ...string) (*options, *flag.FlagSet) {
 	fs := flag.NewFlagSet("diem", flag.ContinueOnError)
 	o := newOptions(fs)
 	if err := fs.Parse(args); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.pickVariant(); err != nil {
 		t.Fatal(err)
 	}
 	return o, fs
@@ -53,6 +57,41 @@ func TestAddresses(t *testing.T) {
 				if got[i] != tt.want[i] {
 					t.Errorf("addresses()[%d] = %q, want %q", i, got[i], tt.want[i])
 				}
+			}
+		})
+	}
+}
+
+// TestPickVariant covers what -benchmarks may pick, and that a state variant
+// names its file.
+func TestPickVariant(t *testing.T) {
+	tests := []struct {
+		args    []string
+		name    string
+		noTLS   bool
+		wantErr bool
+	}{
+		{nil, "diem", false, false},
+		{[]string{"-benchmarks", "^diem$", "-no-tls"}, "diem", true, false},
+		{[]string{"-benchmarks", "^diem-notls$"}, "diem-notls", true, false},
+		{[]string{"-benchmarks", "^diem-notls-state$", "-state-fresh", "f"}, "diem-notls-state", true, false},
+		{[]string{"-benchmarks", "^diem-state$"}, "", false, true},
+		{[]string{"-benchmarks", "^diem-state$", "-state-fresh", "f", "-state", "g"}, "", false, true},
+		{[]string{"-benchmarks", "^diem-ack$"}, "", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			fs := flag.NewFlagSet("diem", flag.ContinueOnError)
+			o := newOptions(fs)
+			if err := fs.Parse(tt.args); err != nil {
+				t.Fatal(err)
+			}
+			err := o.pickVariant()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("pickVariant() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr && (o.bench.name != tt.name || o.noTLS != tt.noTLS) {
+				t.Errorf("picked %s with noTLS %v, want %s with %v", o.bench.name, o.noTLS, tt.name, tt.noTLS)
 			}
 		})
 	}

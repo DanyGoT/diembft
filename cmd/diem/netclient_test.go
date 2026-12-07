@@ -31,7 +31,8 @@ func freeAddrs(t *testing.T, n int) []string {
 // loopback, the second client started late, as sweep's ssh launches can be.
 // Its window then ends after the replicas' own -time, so replicas that did not
 // wait for every client to be done would fail its last calls. Only the
-// clients write a result.
+// clients write a result. The replicas run diem-state over a leftover state
+// file, which a fresh run must not read.
 func TestReplicasWaitForClients(t *testing.T) {
 	const replicas, clients = 4, 2
 	const late = 700 * time.Millisecond
@@ -40,7 +41,11 @@ func TestReplicasWaitForClients(t *testing.T) {
 	errs := make(chan error, len(addrs))
 	for i, addr := range addrs {
 		args := []string{"-self", addr, "-remotes", strings.Join(addrs, ","), "-clients", fmt.Sprint(clients),
-			"-insecure-seeded-keys", "-ack", "-workers", "2", "-time", "1s", "-output", filepath.Join(dir, fmt.Sprintf("%d.binpb", i))}
+			"-insecure-seeded-keys", "-ack", "-workers", "2", "-time", "1s", "-output", filepath.Join(dir, fmt.Sprintf("%d.binpb", i)),
+			"-benchmarks", "^diem-state$", "-state-fresh", filepath.Join(dir, fmt.Sprintf("%d.state", i))}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.state", i)), []byte("left over"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		var delay time.Duration
 		if i == len(addrs)-1 {
 			delay = late

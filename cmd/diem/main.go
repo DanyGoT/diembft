@@ -3,8 +3,11 @@
 //
 // The standard flags come from benchkit.RegisterFlags and -output writes a
 // benchkit result file, so benchkit/cmd/sweep can drive this binary across a
-// cluster. Standard flags with no meaning for one protocol, such as -benchmarks,
-// are accepted and ignored.
+// cluster. Standard flags with no meaning for one protocol are accepted and
+// ignored. -benchmarks picks one of the variants diem, diem-notls, diem-state
+// and diem-notls-state, the first it matches, so a sweep over several
+// interleaves their repetitions: -notls adds -no-tls, and -state keeps each
+// replica's safety counters in -state-fresh.
 //
 // Each replica runs -workers clients in its own process. A client submits one
 // command of -payload bytes and waits for it to commit; together a replica's
@@ -77,6 +80,8 @@ type options struct {
 	faultReplica   int
 	reputation     bool
 	state          string
+	stateFresh     string
+	bench          variant
 	client, ping   bool
 	netClients     int
 	ack            bool
@@ -94,6 +99,7 @@ func newOptions(fs *flag.FlagSet) *options {
 	fs.DurationVar(&o.viewDuration, "view-duration", 0, "round timer α; it grows by α/2 per round since the last commit; 0 picks a default")
 	fs.UintVar(&o.sendBuffer, "send-buffer", 0, "Gorums send queue capacity per peer; 0 picks Gorums' default")
 	fs.UintVar(&o.recvBuffer, "recv-buffer", 0, "Gorums receive queue capacity per stream; 0 picks Gorums' default")
+	fs.StringVar(&o.stateFresh, "state-fresh", "", "for benchmarks only: the file the variants diem-state and diem-notls-state keep this replica's safety counters in, started from zero every run and overwriting what is there; those variants fail without it")
 	fs.StringVar(&o.state, "state", "", "file that keeps this replica's safety counters across restarts; without it a restarted replica can vote twice in a round; not with -local")
 	fs.BoolVar(&o.client, "client", false, "run -workers network clients against the replicas in -remotes instead of a replica")
 	fs.IntVar(&o.netClients, "clients", 0, "run the last N entries of -remotes as network clients, as -client does, against the replicas before them, which then run no clients of their own")
@@ -102,6 +108,39 @@ func newOptions(fs *flag.FlagSet) *options {
 	fs.BoolVar(&o.reputation, "reputation", false, "elect leaders by reputation from committed history instead of round-robin")
 	fs.IntVar(&o.faultReplica, "fault-replica", 1, "the replica -fault-kill-after stops, counted from its first round as -time is; every node gets the same sweep -extra-args, so only this one exits")
 	return o
+}
+
+// variant is a configuration that -benchmarks picks. It adds to the flags.
+type variant struct {
+	name         string
+	noTLS, state bool
+}
+
+// variants are what -benchmarks picks from, the first it matches, so the
+// default picks diem.
+var variants = []variant{
+	{"diem", false, false},
+	{"diem-notls", true, false},
+	{"diem-state", false, true},
+	{"diem-notls-state", true, true},
+}
+
+// pickVariant sets the variant -benchmarks picks and adds its flags.
+func (o *options) pickVariant() error {
+	i := slices.IndexFunc(variants, func(v variant) bool { return o.std.Benchmarks.MatchString(v.name) })
+	if i < 0 {
+		return fmt.Errorf("-benchmarks %q matches none of the variants diem, diem-notls, diem-state and diem-notls-state", o.std.Benchmarks)
+	}
+	o.bench = variants[i]
+	o.noTLS = o.noTLS || o.bench.noTLS
+	switch {
+	case !o.bench.state:
+	case o.stateFresh == "":
+		return fmt.Errorf("%s needs -state-fresh FILE", o.bench.name)
+	case o.state != "":
+		return fmt.Errorf("%s keeps its counters in -state-fresh, so not with -state", o.bench.name)
+	}
+	return nil
 }
 
 // faultTarget is the ID of the replica -fault-kill-after stops in an n-replica
@@ -127,6 +166,9 @@ func run(args []string) (err error) {
 	fs := flag.NewFlagSet(os.Args[0], flag.ExitOnError)
 	o := newOptions(fs)
 	_ = fs.Parse(args) // ExitOnError exits on a bad flag
+	if err := o.pickVariant(); err != nil {
+		return err
+	}
 	level := slog.LevelInfo
 	if o.std.Verbose {
 		level = slog.LevelDebug
@@ -188,8 +230,8 @@ func (o *options) writeKeys() error {
 // address before any server exists. Each replica verifies with its own
 // Verifier over the public keys, and they share one reject counter.
 func (o *options) runLocal(n int) error {
-	if o.state != "" {
-		return errors.New("-state is one replica's file and cannot serve -local's replicas")
+	if o.state != "" || o.bench.state {
+		return errors.New("-state and -state-fresh are one replica's file and cannot serve -local's replicas")
 	}
 	target, err := o.faultTarget(n)
 	if err != nil {
@@ -302,6 +344,14 @@ func (o *options) runOne() error {
 	for i, addr := range addrs {
 		peers[uint32(i+1)] = addr
 	}
+	state := o.state
+	if o.bench.state {
+		// Each run of a state variant is a new cluster, not a restart.
+		if err := os.Remove(o.stateFresh); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		state = o.stateFresh
+	}
 	// With -clients the replicas outlive their clients: they stop once every
 	// client is done. A client may wait readyTimeout to start, so -time past
 	// that is only a fallback, and reaching it fails the run.
@@ -324,7 +374,7 @@ func (o *options) runOne() error {
 		Measure:       measure,
 		DialOptions:   o.dialOptions(),
 		ServerOptions: o.serverOptions(),
-		StateFile:     o.state,
+		StateFile:     state,
 		ClientDone:    onDone,
 	})
 	if err != nil {

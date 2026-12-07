@@ -98,7 +98,7 @@ func (o *options) writeResults(n int, results []*benchkit.Result) error {
 	for _, res := range results {
 		cfg := res.GetConfig()
 		cfg.ApplyDimensions(benchkit.Dimensions{
-			Benchmark: o.benchmark(), Nodes: n,
+			Benchmark: o.bench.name, Nodes: n,
 			Workers: o.std.Workers, Payload: o.std.Payload, Rate: o.std.Rate,
 			SendBuffer: int(o.sendBuffer), RecvBuffer: int(o.recvBuffer),
 		})
@@ -111,18 +111,4 @@ func (o *options) writeResults(n int, results []*benchkit.Result) error {
 		label = "client"
 	}
 	return benchkit.WriteLabeledReport(results, label, o.std.Output)
-}
-
-// benchmark names what an op is: a command timed at a replica, at a network
-// client, or an empty call.
-func (o *options) benchmark() string {
-	switch {
-	case o.client && o.ping:
-		return "diem-ping"
-	case o.client && o.ack:
-		return "diem-ack"
-	case o.client:
-		return "diem-client"
-	}
-	return "diem"
 }
