@@ -126,7 +126,7 @@ netrun() {
     shift 3
     sweep -hosts "$hostlist" -binary "$bin" -outdir "$out" -sweep "$label" -n $((n + k)) \
         -extra-args "-clients $k -ack -keys $keys -state-fresh $state ${extra:-}" "$@" &&
-        agree "$(ls -td "$out/$label"* | head -1)"
+        agree "$out/$label"
 }
 
 # kfor N: client VMs for n replicas, as in the v1.5 runs.
