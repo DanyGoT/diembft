@@ -98,29 +98,20 @@ user=$(ssh -G "${hosts[0]}" 2>/dev/null | awk '$1 == "user" {print $2}')
 keys=/tmp/diem-keys-$user
 state=/tmp/diem-state-$user
 
-# each CMD [FILE]: run CMD on every VM, with FILE as its input, and fail if
-# it failed on any once all are done.
-each() {
-    local h p rc=0 pids=()
-    for h in "${hosts[@]}"; do
-        ssh "$h" "$1" <"${2:-/dev/null}" &
-        pids+=($!)
-    done
-    for p in "${pids[@]}"; do wait "$p" || rc=1; done
-    return $rc
-}
-
 # staged CMD...: run CMD with a fresh key set for ${#hosts[@]} replicas on
-# every VM. The keys and the counters come off the VMs when the script exits,
-# on a failure or an interrupt too. CMD runs under set -e, so its first
-# failing point ends the suite.
+# every VM. The VMs are staged one at a time, since a jump host refuses many
+# new connections at once. The keys and the counters stay on the VMs, as
+# sweep's own files do, until the next staging replaces them. CMD runs under
+# set -e, so its first failing point ends the suite.
 staged() {
+    local h
     stage=$(mktemp -d)
-    trap 'rm -rf "$stage"; each "rm -rf $keys $state"' EXIT
-    trap 'wait; exit 130' INT TERM
+    trap 'rm -rf "$stage"' EXIT
     go run -C "$repo" ./cmd/diem -gen-keys -keys "$stage/keys" -local "${#hosts[@]}"
     tar -cf "$stage/keys.tar" -C "$stage/keys" .
-    each "rm -rf $keys $state && mkdir -p $keys && tar -xf - -C $keys" "$stage/keys.tar"
+    for h in "${hosts[@]}"; do
+        ssh "$h" "rm -rf $keys $state && mkdir -p $keys && tar -xf - -C $keys" <"$stage/keys.tar"
+    done
     "$@"
 }
 
