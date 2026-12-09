@@ -381,19 +381,20 @@ func (o *options) runOne() error {
 	r, err := replica.New(replica.Config{
 		ID: id, Peers: peers, Listen: self, TLS: tlsConfig,
 		Key: priv, Keys: pubs,
-		Batch:         o.batch,
-		RoundTimeout:  o.viewDuration,
-		Reputation:    o.reputation,
-		Measure:       measure,
-		DialOptions:   o.dialOptions(),
-		ServerOptions: o.serverOptions(),
-		StateFile:     state,
-		ClientDone:    onDone,
+		Batch:          o.batch,
+		RoundTimeout:   o.viewDuration,
+		Reputation:     o.reputation,
+		Measure:        measure,
+		ServerMeasured: o.netClients > 0,
+		DialOptions:    o.dialOptions(),
+		ServerOptions:  o.serverOptions(),
+		StateFile:      state,
+		ClientDone:     onDone,
 	})
 	if err != nil {
 		return err
 	}
-	if err := o.runAll(len(addrs), []*replica.Replica{r}, target, clientsDone); err != nil {
+	if err := o.runAll(len(addrs)+o.netClients, []*replica.Replica{r}, target, clientsDone); err != nil {
 		return err
 	}
 	if clientsDone != nil {
@@ -447,10 +448,11 @@ func (o *options) role() ([]string, uint32, error) {
 	return replicas, uint32(idx + 1), nil
 }
 
-// runAll runs reps, this process's share of an n-replica cluster, and their
-// clients for -time from its first round, until until is closed, or until the
-// process is interrupted, then reports what each committed. Replica target, if it is here, stops -fault-kill-after past
-// its first round, so neither counts the wait for peers.
+// runAll runs reps, this process's share of the cluster, and their clients for
+// -time from its first round, until until is closed, or until the process is
+// interrupted, then reports what each committed and writes their results for n
+// nodes, as sweep counts them. Replica target, if it is here, stops
+// -fault-kill-after past its first round, so neither counts the wait for peers.
 // A replica that fails, for example because not every replica was ready within
 // the start timeout, stops the others and fails the run, and nothing is
 // reported.
@@ -510,9 +512,7 @@ func (o *options) runAll(n int, reps []*replica.Replica, target uint32, until <-
 	if err := report(os.Stderr, sums); err != nil {
 		return err
 	}
-	// With -clients only the clients' results go to sweep: a replica's would
-	// add its own timing of the same commands to theirs.
-	if o.std.Output == "" || o.netClients > 0 {
+	if o.std.Output == "" {
 		return nil
 	}
 	return o.writeResults(n, results)
