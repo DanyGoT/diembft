@@ -8,11 +8,13 @@
 #
 # The network-client commands (net-smoke, net-scale, tls, state, crash) are
 # the report's: with -clients K the last K VMs run network clients against the
-# replicas on the others. A fresh key set is staged on every VM for each, and
-# TLS and safety-counter persistence are -benchmarks variants, so sweep
-# interleaves them. Each n is its own sweep, as the clients and their workers
-# change with n. They run attached from here, which leaves all 15 VMs to them,
-# and check afterwards that the replicas agree.
+# replicas on the others. The clients time the commands; each replica reports
+# the commands it commits, which sweep uses to check the replicas. A fresh key
+# set is staged on every VM for each, and TLS and safety-counter persistence
+# are -benchmarks variants, so sweep interleaves them. Each n is its own sweep,
+# as the clients and their workers change with n. They run attached from here,
+# which leaves all 15 VMs to them, and check afterwards that the replicas
+# agree.
 #
 # Usage: scripts/uis.sh <command>
 #   ssh-config  print the ~/.ssh/config block sweep needs (needs UIS_USER)
@@ -33,7 +35,8 @@
 #               batch 64, -ack clients, 4 client VMs at n=4 and 2 above
 #   net LABEL N K ARGS...
 #               one sweep of N replicas and K client VMs, staged and checked
-#               like the commands above; ARGS go to sweep
+#               like the commands above; ARGS go to sweep, e.g.
+#               -collect-profiles for every node's CPU and heap profiles
 #   collect     fetch the results of the last detached run
 #   plot DIR    render the report for one collected run directory under $OUT
 #   agree DIR R check that the R replicas of every run in DIR committed the
@@ -116,27 +119,16 @@ staged() {
 }
 
 # netrun LABEL N K ARGS...: N replicas and K network-client VMs, one sweep,
-# then the completeness and agreement checks. $extra goes to every node, and
-# $down is how many replicas it crashes.
+# then sweep's own verification and the agreement check. sweep exits 0 after
+# failed or degraded runs; -verify fails on them. $extra goes to every node,
+# and $down is how many replicas it crashes.
 netrun() {
     local label=$1 n=$2 k=$3
     shift 3
     sweep -hosts "$hostlist" -binary "$bin" -outdir "$out" -sweep "$label" -n $((n + k)) \
         -extra-args "-clients $k -ack -keys $keys -state-fresh $state ${extra:-}" "$@" &&
-        complete "$out/$label" "$k" &&
+        sweep -verify "$out/$label" -binary "$bin" -sweep "$label" -n $((n + k)) "$@" &&
         agree "$out/$label" $((n - ${down:-0}))
-}
-
-# complete DIR K: every run sweep wrote to DIR succeeded, none came out
-# degraded, and each collected the results of all K clients. sweep exits 0
-# after failed runs, and a missing result is only a warning to it.
-complete() {
-    local m bad=0
-    for m in "$1"/*.manifest.json; do
-        jq -e --argjson k "$2" '.status == "succeeded" and .degraded_nodes == null and .collected_files == $k' "$m" >/dev/null ||
-            { echo "$(basename "$m" .manifest.json): $(jq -c '{status, error, degraded_nodes, collected_files}' "$m")"; bad=1; }
-    done
-    return $bad
 }
 
 # kfor N: client VMs for n replicas, as in the v1.5 runs.
