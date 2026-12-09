@@ -30,9 +30,9 @@ func freeAddrs(t *testing.T, n int) []string {
 // TestReplicasWaitForClients runs four replicas and two -clients clients on
 // loopback, the second client started late, as sweep's ssh launches can be.
 // Its window then ends after the replicas' own -time, so replicas that did not
-// wait for every client to be done would fail its last calls. Only the
-// clients write a result. The replicas run diem-state over a leftover state
-// file, which a fresh run must not read.
+// wait for every client to be done would fail its last calls. The replicas
+// count the commands they commit and leave timing them to the clients. They
+// run diem-state over a leftover state file, which a fresh run must not read.
 func TestReplicasWaitForClients(t *testing.T) {
 	const replicas, clients = 4, 2
 	const late = 700 * time.Millisecond
@@ -62,12 +62,7 @@ func TestReplicasWaitForClients(t *testing.T) {
 		}
 	}
 
-	for i := range replicas {
-		if _, err := os.Stat(filepath.Join(dir, fmt.Sprintf("%d.binpb", i))); err == nil {
-			t.Errorf("replica %d wrote a result", i+1)
-		}
-	}
-	for i := replicas; i < len(addrs); i++ {
+	for i := range addrs {
 		data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("%d.binpb", i)))
 		if err != nil {
 			t.Fatal(err)
@@ -77,8 +72,20 @@ func TestReplicasWaitForClients(t *testing.T) {
 			t.Fatal(err)
 		}
 		res := rep.GetResults()[0]
-		if res.GetTotalOps() == 0 || res.GetFailedOps() != 0 {
-			t.Errorf("client %d: %d ops, %d failed; want some and none failed", i-replicas+1, res.GetTotalOps(), res.GetFailedOps())
+		if got := res.GetConfig().GetNumNodes(); got != replicas+clients {
+			t.Errorf("node %d: result for %d nodes, want %d as sweep counts them", i+1, got, replicas+clients)
+		}
+		mode := res.GetConfig().GetMeasurementMode()
+		if i < replicas {
+			if mode != benchkit.MeasurementMode_SERVER_MEASURED || res.GetTotalOps() == 0 || res.GetThroughput() == 0 ||
+				res.GetAllocsPerOp() == 0 || len(res.GetLatencies()) != 0 {
+				t.Errorf("replica %d: %v, %d ops at %.0f/s, %d allocs/op, %d latencies; want server-measured ops with their allocations and no latencies",
+					i+1, mode, res.GetTotalOps(), res.GetThroughput(), res.GetAllocsPerOp(), len(res.GetLatencies()))
+			}
+			continue
+		}
+		if mode != benchkit.MeasurementMode_CLIENT_MEASURED || res.GetTotalOps() == 0 || res.GetFailedOps() != 0 {
+			t.Errorf("client %d: %v, %d ops, %d failed; want client-measured, some and none failed", i-replicas+1, mode, res.GetTotalOps(), res.GetFailedOps())
 		}
 	}
 }

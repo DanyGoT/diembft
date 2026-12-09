@@ -62,6 +62,10 @@ type Config struct {
 	// bounds the run; 0 runs until ctx is done.
 	Measure benchkit.Options
 
+	// ServerMeasured counts every command this replica commits and times none,
+	// for clients that time their own commands.
+	ServerMeasured bool
+
 	// Reputation elects leaders by reputation (DiemBFT v4 3.7) instead of
 	// round-robin.
 	Reputation bool
@@ -100,11 +104,13 @@ type Replica struct {
 	proposeToCommit time.Duration
 	ownCommits      uint64
 
-	measure      benchkit.Options
-	startTimeout time.Duration
-	m            *benchkit.Measurement
-	result       *benchkit.Result
-	started      chan struct{}
+	measure        benchkit.Options
+	serverMeasured bool
+	startTimeout   time.Duration
+	m              *benchkit.Measurement
+	measuredFrom   time.Time
+	result         *benchkit.Result
+	started        chan struct{}
 }
 
 // New wires a replica. It fails only when StateFile cannot be read or
@@ -151,13 +157,14 @@ func New(cfg Config) (*Replica, error) {
 	validators := slices.Sorted(maps.Keys(cfg.Keys))
 	signer := diemcrypto.New(cfg.Key, cfg.Keys)
 	r := &Replica{
-		id:           cfg.ID,
-		pool:         newPool(cfg.Batch, cfg.PoolSize),
-		waiters:      newWaiters(cfg.PoolSize),
-		onCommit:     cfg.OnCommit,
-		measure:      cfg.Measure,
-		startTimeout: cfg.StartTimeout,
-		started:      make(chan struct{}),
+		id:             cfg.ID,
+		pool:           newPool(cfg.Batch, cfg.PoolSize),
+		waiters:        newWaiters(cfg.PoolSize),
+		onCommit:       cfg.OnCommit,
+		measure:        cfg.Measure,
+		serverMeasured: cfg.ServerMeasured,
+		startTimeout:   cfg.StartTimeout,
+		started:        make(chan struct{}),
 	}
 	ledger := diem.NewMemLedger()
 	ledger.OnCommit = r.commit
@@ -202,16 +209,24 @@ func (s stamper) Proposal(p *diempb.ProposalMsg) {
 // commit appends chain, which qc committed, to the log, oldest first, and
 // tells the clients of its commands. For a block this replica proposed, it
 // records the propose-to-commit latency and its commands' submit-to-commit
-// latency, so each command is timed once, by its proposer. OnCommit sees every
-// block first, so a client sees its command applied. It runs inside a core
+// latency, so each command is timed once, by its proposer; server-measured, it
+// counts every command instead. OnCommit sees every block first, so a client
+// sees its command applied. It runs inside a core
 // call, so mu is already held.
 func (r *Replica) commit(chain []*diempb.Block, qc *diempb.QuorumCert) {
 	for _, b := range chain {
 		if sent, carried, own := r.pool.committed(b, r.id); own {
 			r.proposeToCommit += time.Since(sent)
 			r.ownCommits++
-			for _, e := range carried {
-				r.m.Stats.AddLatency(time.Since(e.submitted))
+			if !r.serverMeasured {
+				for _, e := range carried {
+					r.m.Stats.AddLatency(time.Since(e.submitted))
+				}
+			}
+		}
+		if r.serverMeasured {
+			for range b.GetPayload() {
+				r.m.Stats.AddOp()
 			}
 		}
 		r.commits = append(r.commits, b)
@@ -299,7 +314,7 @@ func (r *Replica) Run(ctx context.Context) error {
 		r.net.Stop()
 		return err
 	}
-	r.m = benchkit.StartMeasurement(r.measure)
+	r.m, r.measuredFrom = benchkit.StartMeasurement(r.measure), time.Now()
 	r.core.Start()
 	r.mu.Unlock()
 	close(r.started)
@@ -317,9 +332,30 @@ func (r *Replica) Run(ctx context.Context) error {
 	r.mu.Lock()
 	r.core.Stop()
 	r.stopped = true
-	r.result = r.m.Finish()
+	r.result = r.finish()
 	r.mu.Unlock()
 	return ctx.Err()
+}
+
+// finish ends the measurement and returns its result. A server-measured result
+// carries no latencies, so its totals are filled in here from the op count:
+// benchkit derives them from latency samples.
+func (r *Replica) finish() *benchkit.Result {
+	if !r.serverMeasured {
+		return r.m.Finish()
+	}
+	res := &benchkit.Result{}
+	r.m.Attach(res)
+	d, ops := time.Since(r.measuredFrom), r.m.Stats.Ops()
+	res.SetTotalOps(ops)
+	res.SetTotalTime(d.Nanoseconds())
+	if ops > 0 {
+		mallocs, bytes := r.m.Stats.MemDelta()
+		res.SetThroughput(float64(ops) / d.Seconds())
+		res.SetAllocsPerOp(mallocs / ops)
+		res.SetMemPerOp(bytes / ops)
+	}
+	return res
 }
 
 // start waits until this replica's peers are connected and every replica is
@@ -338,7 +374,8 @@ func (r *Replica) start(ctx context.Context) error {
 }
 
 // Result is the run's measurement: an op is a command committed in a block this
-// replica proposed, timed from its arrival here to commit on its own clock. Read it only after Run
+// replica proposed, timed from its arrival here to commit on its own clock, or
+// with ServerMeasured any command it commits, untimed. Read it only after Run
 // returns; it is nil if Run never reached the first round.
 func (r *Replica) Result() *benchkit.Result { return r.result }
 
