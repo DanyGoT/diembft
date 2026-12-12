@@ -113,8 +113,38 @@ type Replica struct {
 	started        chan struct{}
 }
 
-// New wires a replica. It fails only when StateFile cannot be read or
-// written.
+// validators checks the membership used for quorums and leader rotation
+// against the network that will actually carry the votes.
+func (cfg Config) validators() []uint32 {
+	if cfg.Keys[cfg.ID] == nil {
+		panic(fmt.Sprintf("replica: no public key registered for this replica's own ID %d", cfg.ID))
+	}
+	if cfg.Key == nil || !cfg.Key.PublicKey.Equal(cfg.Keys[cfg.ID]) {
+		panic(fmt.Sprintf("replica: signing key does not match replica ID %d", cfg.ID))
+	}
+	var ids []uint32
+	if srv := cfg.Server; srv != nil {
+		if srv.NodeID() != cfg.ID {
+			panic(fmt.Sprintf("replica: server ID %d differs from replica ID %d", srv.NodeID(), cfg.ID))
+		}
+		ids = srv.PeerConfig().NodeIDs()
+	} else {
+		ids = slices.Collect(maps.Keys(cfg.Peers))
+	}
+	if len(ids) != len(cfg.Keys) {
+		panic(fmt.Sprintf("replica: %d peer addresses but %d public keys", len(ids), len(cfg.Keys)))
+	}
+	for _, id := range ids {
+		if cfg.Keys[id] == nil {
+			panic(fmt.Sprintf("replica: no public key for peer %d", id))
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// New wires a replica. It panics on inconsistent membership and returns
+// an error if StateFile cannot be read or written.
 func New(cfg Config) (*Replica, error) {
 	if cfg.RoundTimeout == 0 {
 		cfg.RoundTimeout = defaultRoundTimeout
@@ -128,15 +158,7 @@ func New(cfg Config) (*Replica, error) {
 	if cfg.PoolSize <= 0 {
 		cfg.PoolSize = defaultPoolSize
 	}
-	// The key set fixes the quorum and the leader rotation, so a peer list that
-	// disagrees with it would give this replica a different quorum from its
-	// peers. That is a deployment error to fail on, not to reconcile.
-	if len(cfg.Peers) != 0 && len(cfg.Peers) != len(cfg.Keys) {
-		panic(fmt.Sprintf("replica: %d peer addresses but %d public keys", len(cfg.Peers), len(cfg.Keys)))
-	}
-	if cfg.Keys[cfg.ID] == nil {
-		panic(fmt.Sprintf("replica: no public key registered for this replica's own ID %d", cfg.ID))
-	}
+	validators := cfg.validators()
 
 	var state diem.SafetyState
 	var store diem.SafetyStore
@@ -154,7 +176,6 @@ func New(cfg Config) (*Replica, error) {
 		store = fs
 	}
 
-	validators := slices.Sorted(maps.Keys(cfg.Keys))
 	signer := diemcrypto.New(cfg.Key, cfg.Keys)
 	r := &Replica{
 		id:             cfg.ID,

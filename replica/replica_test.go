@@ -645,37 +645,58 @@ func TestStalledPeersDropInsteadOfBlocking(t *testing.T) {
 	}
 }
 
-// TestNewRejectsMismatchedPeersAndKeys: the public keys are the replica set, so
-// a peer list of a different size would give this replica a quorum its peers
-// do not share.
 func TestNewRejectsMismatchedPeersAndKeys(t *testing.T) {
 	privs, pubs, err := diemcrypto.GenerateKeys(4)
 	if err != nil {
-		t.Fatalf("GenerateKeys: %v", err)
+		t.Fatal(err)
 	}
-	cfg := func() Config {
-		return Config{ID: 1, Key: privs[1], Keys: pubs, Listen: "127.0.0.1:0"}
+	servers, stop, err := diemnet.LocalServers(4, diemcrypto.New(nil, pubs), new(atomic.Uint64), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+
+	for _, tc := range []struct {
+		name string
+		edit func(*Config)
+		want string
+	}{
+		{"too few peers", func(c *Config) { delete(c.Peers, 4) }, "replica: 3 peer addresses but 4 public keys"},
+		{"wrong peer", func(c *Config) {
+			c.Peers[5] = c.Peers[4]
+			delete(c.Peers, 4)
+		}, "replica: no public key for peer 5"},
+		{"own key missing", func(c *Config) { c.ID = 9 }, "replica: no public key registered for this replica's own ID 9"},
+		{"wrong signing key", func(c *Config) { c.Key = privs[2] }, "replica: signing key does not match replica ID 1"},
+		{"nil peer key", func(c *Config) { c.Keys[4] = nil }, "replica: no public key for peer 4"},
+		{"wrong server", func(c *Config) { c.Server = servers[1] }, "replica: server ID 2 differs from replica ID 1"},
+		{"wrong server membership", func(c *Config) {
+			c.Server = servers[0]
+			c.Keys[5] = c.Keys[4]
+			delete(c.Keys, 4)
+		}, "replica: no public key for peer 4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Config{
+				ID: 1, Key: privs[1], Keys: maps.Clone(pubs),
+				Peers: map[uint32]string{
+					1: servers[0].Addr(), 2: servers[1].Addr(),
+					3: servers[2].Addr(), 4: servers[3].Addr(),
+				},
+			}
+			tc.edit(&c)
+			defer func() {
+				if got := recover(); got != tc.want {
+					t.Errorf("New panic = %v, want %q", got, tc.want)
+				}
+			}()
+			_, _ = New(c)
+		})
 	}
 
-	t.Run("too few peers", func(t *testing.T) {
-		defer func() {
-			if recover() == nil {
-				t.Error("New accepted 3 peer addresses against 4 public keys")
-			}
-		}()
-		c := cfg()
-		c.Peers = map[uint32]string{1: "a:1", 2: "b:2", 3: "c:3"}
-		_, _ = New(c)
-	})
-
-	t.Run("own key missing", func(t *testing.T) {
-		defer func() {
-			if recover() == nil {
-				t.Error("New accepted a key set with no key for this replica's own ID")
-			}
-		}()
-		c := cfg()
-		c.ID = 9
-		_, _ = New(c)
+	t.Run("server overrides addresses", func(t *testing.T) {
+		c := Config{ID: 1, Key: privs[1], Keys: pubs, Server: servers[0], Peers: map[uint32]string{5: "unused"}}
+		r := mustNew(t, c)
+		t.Cleanup(r.net.Stop)
 	})
 }

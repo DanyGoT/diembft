@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"time"
 
 	"github.com/DanyGoT/diembft/diem"
 	"github.com/DanyGoT/diembft/proto/diempb"
@@ -69,24 +68,13 @@ func (c *Client) Ping(ctx context.Context) error {
 // Ready blocks until every replica answers a Ping, or ctx is done, so that a
 // run starts with every connection up, as Barrier does for the replicas.
 func (c *Client) Ready(ctx context.Context) error {
-	for {
-		_, err := c.client.Ping(ctx, &emptypb.Empty{}).All()
-		if err == nil {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(barrierRetry):
-		}
-	}
+	return waitForAll(ctx, c.client.Ping)
 }
 
 // Done tells every replica that this client, id, is done, and returns once
 // each has answered or failed, or ctx is done.
 func (c *Client) Done(ctx context.Context, id uint64) {
-	for range c.client.Done(ctx, diempb.ClientDone_builder{Client: id}.Build()).Results() {
-	}
+	_, _ = c.client.Done(ctx, diempb.ClientDone_builder{Client: id}.Build()).All()
 }
 
 // Close closes the connections.

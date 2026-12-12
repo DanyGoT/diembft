@@ -1,8 +1,4 @@
-// Package diemnet is the Gorums transport for DiemBFT. Three files here see
-// the Gorums and gRPC layer, and nothing else below them does: server.go
-// implements the generated server interfaces, and gorums.go and client.go call
-// the generated client functions. The messages cross it as generated diempb types, which
-// package diem consumes directly; check-deps keeps Gorums out of diem.
+// Package diemnet implements DiemBFT's transport and client RPCs over Gorums.
 package diemnet
 
 import (
@@ -79,11 +75,7 @@ type Network struct {
 	Rejected *atomic.Uint64
 }
 
-// peerAddr adapts a plain address to gorums.NodeAddress.
-// GORUMS: WithNodes requires an Addr() string method, so a map[uint32]string
-// cannot be handed over directly; and WithNodeList, the alternative, numbers
-// nodes from a process-wide registry, so a second server in the same process
-// would get IDs n+1..2n rather than 1..n.
+// WithNodes preserves explicit replica IDs and requires an Addr method.
 type peerAddr string
 
 func (a peerAddr) Addr() string { return string(a) }
@@ -200,12 +192,15 @@ func New(cfg Config) *Transport {
 	srv := cfg.Server
 	if srv == nil {
 		dial, serve := security(cfg.TLS)
-		srv = gorums.NewServer(append([]gorums.ServerOption{
+		opts := append([]gorums.ServerOption{
 			gorums.WithAddr(cfg.Listen),
-			gorums.WithPeers(cfg.ID, nodes(cfg.Peers, cfg.TLS != nil), append([]gorums.DialOption{dial, redial}, cfg.DialOptions...)...),
 			gorums.WithServerInterceptors(VerifyInterceptor(cfg.Verifier, cfg.Rejected)),
 			serve,
-		}, cfg.ServerOptions...)...)
+		}, cfg.ServerOptions...)
+		// Apply membership last so server options cannot change the validated IDs.
+		dials := append([]gorums.DialOption{dial, redial}, cfg.DialOptions...)
+		opts = append(opts, gorums.WithPeers(cfg.ID, nodes(cfg.Peers, cfg.TLS != nil), dials...))
+		srv = gorums.NewServer(opts...)
 	}
 	peers := srv.PeerConfig()
 	drops := make(map[uint32]*atomic.Uint64, peers.Size())
@@ -264,8 +259,7 @@ func (t *Transport) Addr() string { return t.srv.Addr() }
 
 // WaitForPeers blocks until every configured peer has connected, or ctx is done.
 func (t *Transport) WaitForPeers(ctx context.Context) error {
-	want := t.peers.Size()
-	return t.srv.WaitForPeers(ctx, func(c gorums.Config) bool { return c.Size() >= want })
+	return t.srv.WaitForPeers(ctx, t.peers.Equal)
 }
 
 // Barrier blocks until every replica has said it is ready, or ctx is done.
@@ -274,8 +268,15 @@ func (t *Transport) WaitForPeers(ctx context.Context) error {
 // whatever each one waited for its own peers.
 func (t *Transport) Barrier(ctx context.Context) error {
 	t.ready()
+	return waitForAll(ctx, t.client.Ready)
+}
+
+// Each retry needs a fresh Gorums call. A call can only be dispatched once.
+func waitForAll(ctx context.Context,
+	call func(context.Context, *emptypb.Empty) *gorums.Call[*emptypb.Empty, *emptypb.Empty],
+) error {
 	for {
-		_, err := t.client.Ready(ctx, &emptypb.Empty{}).All()
+		_, err := call(ctx, &emptypb.Empty{}).All()
 		if err == nil {
 			return nil
 		}

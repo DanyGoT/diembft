@@ -128,7 +128,23 @@ netrun() {
     sweep -hosts "$hostlist" -binary "$bin" -outdir "$out" -sweep "$label" -n $((n + k)) \
         -extra-args "-clients $k -ack -keys $keys -state-fresh $state ${extra:-}" "$@" &&
         sweep -verify "$out/$label" -binary "$bin" -sweep "$label" -n $((n + k)) "$@" &&
+        complete "$out/$label" "${down:-0}" &&
         agree "$out/$label" $((n - ${down:-0}))
+}
+
+# sweep -verify can accept a partial aggregate. Only a deliberately killed
+# replica (replica 1 in crash) may leave a result file missing.
+complete() {
+    local manifest
+    for manifest in "$1"/*.manifest.json; do
+        jq -e --argjson down "$2" '
+            .collected_files == (.nodes - $down) and
+            (.missing_files // []) == .files[:$down]
+        ' "$manifest" >/dev/null || {
+            echo "$manifest: incomplete result set" >&2
+            return 1
+        }
+    done
 }
 
 # kfor N: client VMs for n replicas, as in the v1.5 runs.

@@ -751,6 +751,18 @@ func TestRequestBlockChecksTheID(t *testing.T) {
 	}
 }
 
+func TestServerOptionsCannotReplaceMembership(t *testing.T) {
+	const addr = "127.0.0.1:0"
+	tr := New(Config{
+		ID: 1, Listen: addr, Peers: map[uint32]string{1: addr},
+		ServerOptions: []gorums.ServerOption{gorums.WithPeers(2, nodes(map[uint32]string{2: addr}, false))},
+	})
+	t.Cleanup(tr.Stop)
+	if tr.srv.NodeID() != 1 || tr.peers.Size() != 1 || !tr.peers.Contains(1) {
+		t.Fatalf("server ID %d, peers %v, want ID 1 and peers [1]", tr.srv.NodeID(), tr.peers.NodeIDs())
+	}
+}
+
 // TestStopIdempotent checks Stop is safe to call twice, whether or not Start
 // was ever called.
 func TestStopIdempotent(t *testing.T) {
