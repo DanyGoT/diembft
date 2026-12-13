@@ -3,6 +3,10 @@
 # Sweep clears previous benchmark processes.
 # Staging replaces this user's benchmark keys and state in /tmp on each host.
 set -euo pipefail
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --burst ) ]]; then
+    echo "Usage: $0 [--burst]" >&2
+    exit 2
+fi
 
 # DAT620 evaluation snapshot, 13 December 2026
 readonly diem=53e4278f7f0ece261c71cd5398395d98b5693613
@@ -61,6 +65,17 @@ jq -es 'length == 20 and
     ([.[] | [.workers,.rep]] | sort) ==
         [ (16,128) as $w | range(1;11) | [$w,.] ]' \
     "$OUT"/hw-n4/*.manifest.json >/dev/null
+if [[ $# -eq 1 ]]; then
+    # Extra zero-payload comparison on isolated lab hosts, with and without TLS.
+    scripts/uis.sh net burst-n4 4 4 -benchmarks diem,diem-notls -workers 128 -payload 0 \
+        -reps 10 -duration 22s -trim 2s -interval 100ms 2>&1 | tee "$OUT/burst-n4.console"
+    jq -es 'length == 20 and
+        all(.[]; .status == "succeeded" and .collected_files == 8 and
+            .workers == 128 and .payload == 0) and
+        ([.[] | [.benchmark,.rep]] | sort) ==
+            [ ("diem","diem-notls") as $b | range(1;11) | [$b,.] ]' \
+        "$OUT"/burst-n4/*.manifest.json >/dev/null
+fi
 record_builds
 tar -czf "$archive" -C out diem-hardware
 echo "Send back $archive"
