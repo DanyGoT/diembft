@@ -53,7 +53,14 @@ for h in bb1 bb2 bb3 bb4 bb5 bb6 bb7 bb8; do
     ssh "$h" 'uname -sr; lscpu; free -g'
 done > "$OUT/hw.txt"
 scripts/uis.sh net hw-n4 4 4 -benchmarks diem -workers 16,128 -payload 1024 \
-    -reps 3 -duration 22s -trim 2s -interval 100ms 2>&1 | tee "$OUT/hw-n4.console"
+    -reps 10 -duration 22s -trim 2s -interval 100ms 2>&1 | tee "$OUT/hw-n4.console"
+# Require ten complete results at each of the two client counts.
+jq -es 'length == 20 and
+    all(.[]; .status == "succeeded" and .collected_files == 8 and
+        .benchmark == "diem" and .payload == 1024) and
+    ([.[] | [.workers,.rep]] | sort) ==
+        [ (16,128) as $w | range(1;11) | [$w,.] ]' \
+    "$OUT"/hw-n4/*.manifest.json >/dev/null
 record_builds
 tar -czf "$archive" -C out diem-hardware
 echo "Send back $archive"
