@@ -56,12 +56,22 @@ for h in bb1 bb2 bb3 bb4 bb5 bb6 bb7 bb8; do
     echo "$h"
     ssh "$h" 'uname -sr; lscpu; free -g'
 done > "$OUT/hw.txt"
+# Repeat the Pitter pacing comparison with the same TLS and acknowledgement
+# settings. Keep the 1 KiB reference workload in a separate results directory.
+scripts/uis.sh net pace-n4 4 4 -benchmarks diem -workers 128 -payload 0 -rate 5000,0 \
+    -reps 10 -duration 62s -trim 2s -interval 100ms 2>&1 | tee "$OUT/pace-n4.console"
+jq -es 'length == 20 and
+    all(.[]; .status == "succeeded" and .collected_files == 8 and
+        .benchmark == "diem" and .payload == 0 and .workers == 128 and .duration == "1m2s") and
+    ([.[] | [.rate,.rep]] | sort) ==
+        [ (0,5000) as $rate | range(1;11) | [$rate,.] ]' \
+    "$OUT"/pace-n4/*.manifest.json >/dev/null
 scripts/uis.sh net hw-n4 4 4 -benchmarks diem -workers 16,128 -payload 1024 \
     -reps 10 -duration 22s -trim 2s -interval 100ms 2>&1 | tee "$OUT/hw-n4.console"
 # Require ten complete results at each of the two client counts.
 jq -es 'length == 20 and
     all(.[]; .status == "succeeded" and .collected_files == 8 and
-        .benchmark == "diem" and .payload == 1024) and
+        .benchmark == "diem" and .payload == 1024 and .rate == 0 and .duration == "22s") and
     ([.[] | [.workers,.rep]] | sort) ==
         [ (16,128) as $w | range(1;11) | [$w,.] ]' \
     "$OUT"/hw-n4/*.manifest.json >/dev/null
